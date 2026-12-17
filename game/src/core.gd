@@ -1,0 +1,589 @@
+extends Node2D
+## Shared state, data types and rules of thumb. Every other script builds on this one:
+## core > sound > field > toys > art > effects > board > combat > screens > main.
+## Coordinates are the original 420 x 820 screen. Positions are plain floats, so runs can be replayed exactly.
+
+const W := 420.0
+const H := 820.0
+const ICE := "#a4ebd2"
+const GOLD := "#ffda86"
+const WHITE := "#fff9ea"
+const RED := "#ff746c"
+const DARK := "#071a22"
+const CREAM := "#fff0c8"
+
+const REST_TIME := 1.25
+const WINDOW_TIME := 1.5
+const FINALE_TIME := .72
+const HURT_TIME := .55
+const WARP_TIME := .6
+const DEATH_TIME := 1.6
+const BASE_REACH := 900.0
+const SKIP_RANK := 4
+const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
+const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
+
+## Levels each augment can reach. 4 and 6 are retired and stay at 0 so saved numbers keep their meaning.
+const LIMIT := [4, 5, 4, 5, 0, 2, 0, 4, 1, 4, 3, 1, 1, 1, 1]
+const AUGMENTS := ["도탄", "별의 폭발", "거대화", "별똥별", "", "강타", "", "질풍", "분신", "황금 반사", "유령 걸음", "당구왕", "약점 간파", "완벽한 일격", "불길"]
+
+## name, sprite, price, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning.
+const CAST := [
+	["오리", "duck", 0, "벽에 튕길수록 다음 타격이 강해져요", 2],
+	["곰돌이", "bear", 60, "적 20명마다 하트를 떨어뜨려요", 1],
+	["비행기", "plane", 130, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
+	["블록 골렘", "robot", 210, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
+	# The last four borrow a power until they get their own.
+	["공룡", "dino", 210, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
+	["코끼리", "elephant", 60, "적 20명마다 하트를 떨어뜨려요", 1],
+	["병정", "soldier", 130, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
+	["덤프트럭", "truck", 100, "벽에 튕길수록 다음 타격이 강해져요", 2]]
+
+const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike"]
+const FOE_NAMES := ["", "풋내기 검사", "궁수", "철갑 전사", "보스"]
+## name, colour, seconds between attacks
+const KINDS := {
+	5: ["창기병", "#ff9756", 2.8],
+	6: ["방패 기사", "#9eccff", 2.9],
+	7: ["폭탄 도적", "#ff686d", 3.4],
+	8: ["연금술사", "#d796ff", 4.0],
+	9: ["석궁 사냥꾼", "#ffdf65", 3.7],
+	10: ["사제", "#deb6ff", 3.8],
+	11: ["화약 짐꾼", "#ffc77c", 3.3],
+	12: ["쌍둥이 검사", "#ffdb82", 3.7],
+	13: ["가시 기사", "#c5ef8a", 3.9]}
+const INTRO := {2: 6, 3: 11, 4: 5, 6: 10, 7: 13, 8: 12, 9: 8, 11: 7, 12: 9}
+const APPROACH := [0, 52, 5, 43, 24, 18, 36, 8, 6, 4, 5, 42, 0, 34]
+const STRAFE := [0, 9, 26, 11, 9, 14, 14, 17, 12, 30, 14, 15, 18, 14]
+const MELEE := [0, 78, 0, 86, 0, 0, 92, 0, 0, 0, 0, 78, 0, 78]
+
+
+class Pt:
+	var x := 0.0
+	var y := 0.0
+
+	func _init(a := 0.0, b := 0.0) -> void:
+		x = a
+		y = b
+
+
+class Aim extends Pt:
+	var dx := 0.0
+	var dy := 0.0
+	var left := 0.0
+
+
+class Timed extends Pt:
+	var t := 0.0
+
+
+class Foe extends Pt:
+	var type := 1
+	var mini := false
+	var guard := false
+	var t := 0.0
+	var h := 1
+	var full := 1
+	var r := 19.0
+	var cd := 2.0
+	var angle := 0.0
+	var stride := 0.0
+	var side := 1
+	var twin: Foe
+	var leader := false
+	var blink := 0.0
+	var pop := 0.0
+	## Only for the picture: when it last let go, and how far it has fallen over.
+	var struck := -9.0
+	var fallen := -1.0
+	var enter := 0.0
+	var kick: Pt
+	var swing := false
+	var aim: Aim
+	var rush: Aim
+	var rounds := 0
+	var dazed := 0.0
+	var second := false
+	var bomb := false
+	var volley: Timed
+	var warp := false
+	var leap: Timed
+	var turning := false
+	var turn := 0.0
+	var turn_wait := 0.0
+	var fan_set := false
+	var fan := 0.0
+
+	func copy() -> Foe:
+		var o := Foe.new(x, y)
+		for key in ["type", "mini", "guard", "t", "h", "full", "r", "cd", "angle", "stride", "side", "blink", "kick", "bomb"]:
+			o.set(key, get(key))
+		return o
+
+
+class Shot extends Pt:
+	var vx := 0.0
+	var vy := 0.0
+	var owner: Foe
+	var own := false
+	var target: Foe
+	var magic := false
+	var dead := false
+
+
+class Fx extends Pt:
+	var kind := "dot"
+	var vx := 0.0
+	var vy := 0.0
+	var t := .4
+	var col := "#ffffff"
+	var r := 0.0
+	var amount := 0.0
+	var to: Pt
+	var sheet := 0
+	var size := 0.0
+
+
+class Trail extends Pt:
+	var t := .24
+	var index := 0
+
+
+class Item extends Pt:
+	var value := 0
+	var wave := 0
+	var born := 0
+	var at := 0.0
+	var ox := 0.0
+	var oy := 0.0
+
+
+class Gem extends Pt:
+	var v := .25
+	var ox := 0.0
+	var oy := 0.0
+	var at := 0.0
+	var span := .2
+	var lift := 12.0
+	var style := 0
+
+
+class Pull:
+	var g: Gem
+	var start := 0.0
+	var span := .1
+
+
+class Pool extends Pt:
+	var t := 0.0
+	var tick := 0.0
+
+
+class Portal extends Pt:
+	var type := 1
+	var mini := false
+	var t := 0.0
+
+
+## A round pillar, or a square one when hw and hh are set. Doors use it too.
+class Rock extends Pt:
+	var hw := 0.0
+	var hh := 0.0
+	var r := 0.0
+	var barrier := false
+
+
+class Edge extends Pt:
+	var u := 0.0
+	var v := 0.0
+	var nx := 0.0
+	var ny := 0.0
+	var l := 0.0
+
+
+class Near:
+	var nx := 0.0
+	var ny := 0.0
+	var gap := 0.0
+	var n := 0
+
+
+## Where a dash goes on after a contact.
+class Step:
+	var x := 0.0
+	var y := 0.0
+	var left := 0.0
+	var warped := false
+	var ric := false
+	var banks := 0
+	var near: Near
+
+
+class Seg:
+	var a: Pt
+	var b: Pt
+	var d := 0.0
+	var ric := false
+	var kind := ""
+	var foe: Foe
+	var rock: Rock
+	var energy := 0.0
+	var banks := 0
+	var nx := 0.0
+	var ny := 0.0
+	var exit: Pt
+	var pinned := false
+	var bounced := false
+	var wall := false
+	var tail := false
+	var next: Step
+
+
+class Dash:
+	var history: Array[Seg] = []
+	var crossed: Array[Shot] = []
+	var path: Array[Seg] = []
+	var hit := {}
+	var kos := 0
+	var ric := false
+	var bank_kill := false
+	var steps := 0
+	var contacts := 0
+	var pos := 0.0
+
+
+class Clone extends Pt:
+	var seg: Seg
+	var pos := 0.0
+	var steps := 0
+	var hit := {}
+	var warped := false
+
+
+class Fire:
+	var segs: Array[Seg] = []
+	var t := 2.2
+	var hit := {}
+	var flames: Array = []
+	var planted := false
+
+
+class Barrier:
+	var owner: Foe
+	var parts: Array[Rock] = []
+	var t := 1.0
+	var up := false
+
+
+class Corpse:
+	var e: Foe
+	var vx := 0.0
+	var vy := 0.0
+	var age := 0.0
+	var life := .27
+	var spin := 0.0
+
+
+class Act extends Pt:
+	var kind := ""
+	var age := 0.0
+	var life := .2
+	var seed := 0
+	var a := 0.0
+	var r := 0.0
+	var col := ""
+	var size := 1.0
+	var n := 0
+	var dead := false
+
+
+class Pop extends Pt:
+	var life := .44
+	var n := 1
+	var col := ""
+	var angle := 0.0
+	var badge: Pt
+
+
+class Drag:
+	var a: Pt
+	var b: Pt
+	var id := 0
+	var t := 0.0
+	var step := 0
+	var trace: Array = []
+
+
+class Hit:
+	var x := 0.0
+	var y := 0.0
+	var w := 0.0
+	var h := 0.0
+	var go: Callable
+	var kind := "normal"
+	var row := 0
+
+
+var pen: Pen
+## Tests point these at their own files.
+var save_path := "user://save.json"
+var board_path := "user://board.json"
+
+# Settings and what the player owns
+var sound := true
+var music := true
+var bank := 0
+var owned: Array = [0]
+var hero := 0
+var best := 0
+var high := 0
+var stored := true
+var gear_aug := -1
+
+# Clocks: ui_time always runs, clock stops while aiming, time only runs in the field
+var ui_time := 0.0
+var clock := 0.0
+var time := 0.0
+
+# The run
+var mode := "home"
+var room := 0
+var hp := 5
+var cap := 5
+var score := 0
+var kills := 0
+var swipes := 0
+var earned := 0
+var run_time := 0.0
+var record := 0
+var run_kit := {}
+var gold_part := 0.0
+var revived := false
+var demise: Dictionary = {}
+var levels: Array = []
+var perks: Array = []
+var choices: Array = []
+var xp := 0.0
+var rank := 0
+var stock := 0
+var back := "play"
+var first := true
+var boss := false
+var spawn_left := 0
+var spawn_count := 0
+var spawn_timer := 0.0
+var rest := 0.0
+var resume_to := "play"
+
+# The hero
+var p := Pt.new(210, 607)
+var drag: Drag
+var dash: Dash
+var ghost: Clone
+var charges := 2
+var refill := 0.0
+var charge_pulse := 0.0
+var phase := 0.0
+var locked := 0.0
+var burst := 0
+var stun := 0.0
+var inv := 0.0
+var hp_time := 0.0
+var shove: Dictionary = {}
+
+# The field
+var foes: Array[Foe] = []
+var shots: Array[Shot] = []
+var portals: Array[Portal] = []
+var pools: Array[Pool] = []
+var items: Array[Item] = []
+var gems: Array[Gem] = []
+var pulls: Array[Pull] = []
+var fires: Array[Fire] = []
+var barrier: Barrier
+var wall_delay := .8
+var wall_row := 0
+var field := 0
+var edges: Array[Edge] = []
+var rocks: Array[Rock] = []
+var gates: Array[Rock] = []
+var morph: Dictionary = {}
+
+# Feedback
+var fx: Array[Fx] = []
+var trail: Array[Trail] = []
+var pops: Array[Pop] = []
+var acts: Array[Act] = []
+var corpses: Array[Corpse] = []
+var combo: Dictionary = {}
+var stamp_time := 0.0
+var pierce: Dictionary = {}
+var prize: Dictionary = {}
+var land: Dictionary = {}
+var msg: Dictionary = {}
+var flash := 0.0
+var shake := 0.0
+var zoom := 0.0
+var finale: Dictionary = {}
+var hero_flash := 0.0
+var punch_x := 0.0
+var punch_y := 0.0
+var last_chirp := -1.0
+var streak := 0
+
+# Menus
+var buttons: Array[Hit] = []
+var pressed: Dictionary = {}
+var ripple: Dictionary = {}
+var reveal := 0.0
+var reward: Dictionary = {}
+
+## Tests replace this with a fixed sequence.
+var rnd: Callable = randf
+
+
+static func span(a: Pt, b: Pt) -> float:
+	var x := a.x - b.x
+	var y := a.y - b.y
+	return sqrt(x * x + y * y)
+
+
+static func hypot(x: float, y: float) -> float:
+	return sqrt(x * x + y * y)
+
+
+func power() -> int:
+	return CAST[hero][4]
+
+
+func slots_at(lv: int, who: int) -> int:
+	return BASE_SLOTS[who] + mini(2, ceili(lv / 2.0)) + (1 if run_kit.get("dash", false) else 0)
+
+
+func slots() -> int:
+	return slots_at(levels[7], hero)
+
+
+func delay_at(lv: int, who: int) -> float:
+	return BASE_COOLDOWN[who] * pow(.85, mini(4, lv) / 2)
+
+
+func delay() -> float:
+	return delay_at(levels[7], hero)
+
+
+func hero_size() -> float:
+	return 77.0 + levels[2] * 11
+
+
+func width() -> float:
+	return 13.0 + levels[2] * 4
+
+
+func area() -> float:
+	return 62.0 + levels[1] * 18
+
+
+func reach() -> float:
+	return BASE_REACH * (1 - .1 * levels[5])
+
+
+func need() -> int:
+	return mini(24, 4 + rank * 2)
+
+
+func dash_radius() -> float:
+	return 34.0 + levels[2] * 4
+
+
+## Augments that can still grow.
+func pool_now() -> Array:
+	var out := []
+	for i in LIMIT.size():
+		if levels[i] < LIMIT[i]:
+			out.append(i)
+	return out
+
+
+func base_damage() -> int:
+	return 1 + rank / 6 + int(levels[5])
+
+
+func shield(e: Foe) -> bool:
+	return e.type == 6 or e.type == 4 and e.guard
+
+
+func foe_name(e: Foe) -> String:
+	return ("큰 " if e.mini else "") + str(FOE_NAMES[e.type] if e.type < 5 else KINDS[e.type][0])
+
+
+func tint() -> String:
+	return "#ffdc74" if levels[9] else "#c3a1ff" if levels[10] else "#81baff" if levels[3] else "#ff9964" if levels[1] else ICE
+
+
+func note(t: String, col := GOLD) -> void:
+	msg = {"t": t, "col": col, "end": clock + 1}
+
+
+func add_score(n: float) -> void:
+	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) + .5)
+
+
+## 1 to 0 over a short wobble, shared by anything that eases in and out.
+static func smooth(t: float) -> float:
+	t = clampf(t, 0, 1)
+	return t * t * (3 - 2 * t)
+
+
+func load_save() -> void:
+	levels = []
+	levels.resize(LIMIT.size())
+	levels.fill(0)
+	var v: Variant = read_json(save_path)
+	if not v is Dictionary:
+		return
+	bank = whole(v.get("bank"))
+	best = whole(v.get("best"))
+	high = whole(v.get("high"))
+	if v.get("owned") is Array:
+		owned = range(CAST.size()).filter(func(i: int) -> bool: return i == 0 or v.owned.has(float(i)))
+	hero = whole(v.get("hero"))
+	if not owned.has(hero):
+		hero = 0
+	sound = not is_same(v.get("sound"), false)
+	music = not is_same(v.get("music"), false)
+	if v.has("aug"):
+		var aug := whole(v.aug)
+		if aug < LIMIT.size() and LIMIT[aug] > 0:
+			gear_aug = aug
+
+
+## A count from a save file. Anything broken reads as 0.
+static func whole(n: Variant) -> int:
+	return int(n) if (n is float or n is int) and n >= 0 and n < 9e15 and n == floorf(n) else 0
+
+
+## What a file holds, or null when it is missing or broken.
+static func read_json(path: String) -> Variant:
+	var json := JSON.new()
+	return json.data if FileAccess.file_exists(path) and json.parse(FileAccess.get_file_as_string(path)) == OK else null
+
+
+## Written to a second file first, so a crash while saving never loses the old one.
+func write_json(path: String, data: Dictionary) -> void:
+	var file := FileAccess.open(path + ".new", FileAccess.WRITE)
+	stored = file != null
+	if not stored:
+		return
+	file.store_string(JSON.stringify(data))
+	file.close()
+	stored = DirAccess.rename_absolute(path + ".new", path) == OK
+
+
+func save() -> void:
+	high = maxi(high, score)
+	best = maxi(best, 0 if first else room)
+	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
+	if gear_aug >= 0:
+		data.aug = gear_aug
+	write_json(save_path, data)

@@ -1,0 +1,97 @@
+extends Node
+## Saving, shop, names and broken files. Run: godot --headless --path . res://tests/checks.tscn
+
+const SAVE := "user://check_save.json"
+const BOARD := "user://check_board.json"
+var failed := 0
+
+
+func expect(what: String, ok: bool) -> void:
+	if not ok:
+		failed += 1
+	print("ok    " if ok else "FAIL  ", what)
+
+
+func put(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+
+
+func fresh() -> Node2D:
+	var game: Node2D = load("res://tests/replay.gd").new()
+	game.prepare({})
+	game.save_path = SAVE
+	game.board_path = BOARD
+	add_child(game)
+	return game
+
+
+func drop(game: Node2D) -> void:
+	remove_child(game)
+	game.queue_free()
+
+
+func clear() -> void:
+	for path in [SAVE, BOARD]:
+		DirAccess.remove_absolute(path)
+
+
+func _ready() -> void:
+	clear()
+	var g := fresh()
+	expect("first launch starts empty", g.bank == 0 and g.owned == [0] and g.hero == 0 and g.sound and g.music)
+	g.bank = 100
+	g.open_shop()
+	g.select(1)
+	expect("first tap only asks", g.bank == 100 and g.buying == 1)
+	g.select(1, true)
+	g.select(1, true)
+	expect("double tap pays once", g.bank == 40 and g.owned == [0, 1] and g.hero == 1)
+	g.select(3)
+	expect("too expensive is refused", g.bank == 40 and g.buying == -1 and g.toast.contains("170"))
+	g.toggle_music()
+	drop(g)
+	g = fresh()
+	expect("purchase and settings survive a restart", g.bank == 40 and g.owned == [0, 1] and g.hero == 1 and not g.music)
+	g._gear_roll()
+	var rolled: int = g.gear_aug
+	expect("rolled augment is paid", g.bank == 25 and rolled >= 0)
+	drop(g)
+	g = fresh()
+	expect("rolled augment survives a restart", g.gear_aug == rolled and g.bank == 25)
+	g.begin_run()
+	expect("the run starts with it and it is used up", g.levels[rolled] == 1 and g.gear_aug == -1 and g.mode == "play")
+	g.pause()
+	expect("pause", g.mode == "pause")
+	g._go_back()
+	expect("back resumes", g.mode == "play")
+	g.score = 1234
+	g.give_up()
+	expect("score reaches the board once", g.board_list().size() == 1 and g.board_list()[0].name == "탐험가")
+	g.edit_name()
+	var input: LineEdit = g.name_box.find_children("*", "LineEdit", true, false)[0]
+	input.text = "  뷁쀍  감자왕임 "
+	input.text_submitted.emit(input.text)
+	await get_tree().process_frame
+	expect("name is cleaned and claims the run", g.board_me() == "뷁쀍 감자왕임" and g.board_list()[0].name == "뷁쀍 감자왕임" and g.name_box == null)
+	expect("the typeface shows or falls back for rare letters", g.pen.measure("뷁쀍", 20) > 20)
+	drop(g)
+	g = fresh()
+	expect("board survives a restart", g.board_list().size() == 1 and g.board_list()[0].score == 1234 and g.high == 1234)
+	drop(g)
+	for text in ["", "{", "[]", "null", "{\"bank\":-5,\"owned\":\"x\",\"hero\":99,\"best\":1.5,\"high\":null,\"aug\":4}", "{\"bank\":1e30,\"owned\":[70,\"a\",null],\"hero\":\"2\"}"]:
+		put(SAVE, text)
+		put(BOARD, text)
+		g = fresh()
+		g.frame(.016)
+		g.open_board()
+		g.frame(.016)
+		expect("broken file: " + text.left(30), g.bank == 0 and g.owned == [0] and g.hero == 0 and g.gear_aug == -1 and g.board_list().is_empty())
+		drop(g)
+	put(BOARD, "{\"name\":5,\"runs\":[{\"score\":10,\"hero\":77},{\"score\":\"x\"},3,{\"name\":\"가나다라마바사아자차\",\"score\":50,\"wave\":2,\"hero\":1}]}")
+	g = fresh()
+	expect("bad rows are dropped", g.board_list().size() == 1 and g.board_list()[0].name == "가나다라마바사아")
+	drop(g)
+	clear()
+	print("failed ", failed)
+	get_tree().quit(failed)

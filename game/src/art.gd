@@ -1,0 +1,476 @@
+extends "res://src/toys.gd"
+## Pictures: sprites, props, shields, icons and the arena itself.
+
+const FRAMES := 6
+const CELL := 256.0
+const MAPS := ["forest", "desert", "sky", "sea", "autumn", "night"]
+const SOLID := "#63b4f4"
+const STILL := ["home", "ready", "shop", "board", "pause", "lost"]
+const ELEMENT := ["#93e6c6", "#ff9167", "#e7a9e6", "#9bcdf4", "#ffa978", "#a2e6b6", "#88ebdd", "#ffd571", "#d8afff", "#ffc15e", "#c0b2ff", "#8ad5ff", "#ff9a83", "#ffe884", "#ffe2af"]
+
+## Cut from the same crystal as the shards: dark rim, lit upper left, shaded lower right.
+const HEART := [
+	["#4a1230", 0, -6.4, 4, -10.4, 8.4, -10.4, 12.4, -6.4, 12.4, -.8, 0, 12.4, -12.4, -.8, -12.4, -6.4, -8.4, -10.4, -4, -10.4],
+	["#ff5f7f", 0, -3.8, 4.7, -8.5, 7.6, -8.5, 10.5, -5.6, 10.5, -1.5, 0, 9.8, -10.5, -1.5, -10.5, -5.6, -7.6, -8.5, -4.7, -8.5],
+	["#ff9aae", -10.5, -5.6, -7.6, -8.5, -4.7, -8.5, 0, -3.8, 0, 1.4, -5.6, -1.6],
+	["#ffe3e6", -10.5, -5.6, -7.6, -8.5, -4.7, -8.5, -5.6, -4.2],
+	["#ffc1cb", -10.5, -5.6, -5.6, -4.2, -5.6, -1.6, -10.5, -1.5],
+	["#ff8299", 4.7, -8.5, 7.6, -8.5, 10.5, -5.6, 5.6, -4.2],
+	["#d93462", 10.5, -5.6, 10.5, -1.5, 0, 9.8, 0, 1.4, 5.6, -1.6, 5.6, -4.2],
+	["#b3224f", 10.5, -1.5, 0, 9.8, 0, 5.4]]
+const MAGNET := [
+	["#12304f", -12, -11, -2.6, -11, -2.6, 1, -1.2, 2.6, 1.2, 2.6, 2.6, 1, 2.6, -11, 12, -11, 12, 3, 6.2, 11, -6.2, 11, -12, 3],
+	["#3f9df0", -10.2, -9.2, -4.4, -9.2, -4.4, 1.6, -2, 4.4, 2, 4.4, 4.4, 1.6, 4.4, -9.2, 10.2, -9.2, 10.2, 2.4, 5.3, 9.2, -5.3, 9.2, -10.2, 2.4],
+	["#8fd0ff", -10.2, -4.4, -7.3, -4.4, -7.3, 2, -3.6, 6.8, -5.3, 9.2, -10.2, 2.4],
+	["#6ab9fb", -7.3, -4.4, -4.4, -4.4, -4.4, 1.6, -2, 4.4, -3.6, 6.8, -7.3, 2],
+	["#1f6fc0", 10.2, -4.4, 7.3, -4.4, 7.3, 2, 3.6, 6.8, 5.3, 9.2, 10.2, 2.4],
+	["#2a7fd2", -3.6, 6.8, 3.6, 6.8, 5.3, 9.2, -5.3, 9.2],
+	["#fffdf0", -10.2, -9.2, -4.4, -9.2, -4.4, -4.4, -10.2, -4.4], ["#ffe6a8", -7.3, -9.2, -4.4, -9.2, -4.4, -4.4, -7.3, -4.4],
+	["#fff3cf", 4.4, -9.2, 10.2, -9.2, 10.2, -4.4, 4.4, -4.4], ["#e8b768", 7.3, -9.2, 10.2, -9.2, 10.2, -4.4, 7.3, -4.4]]
+
+## Each row is a hand-drawn 12 pixel inventory sprite. h takes the augment's colour.
+const RELICS := {
+	8: [".....www...", "....whhhw..", "..wwwhaha..", ".whhhwhhh..", ".whahwwhh..", ".whhhhw.h..", ".whhhhw....", ".hh.h.h...."],
+	11: ["...www.....", "..whhhw....", "..whhhw....", "...aaa.....", "......ww...", "..yy.wyyw..", ".yyy.wyyw..", "......aa..."],
+	12: [".....y.....", "...wwwww...", "..whhyhhw..", "..wh.y.hw..", ".yyyyyyyyy.", "..wh.y.hw..", "..whhyhhw..", "...wwwww...", ".....y....."],
+	13: [".....y.....", "....yyy....", ".wwwwywwww.", "..whhhhhw..", "...whhhw...", "..whhyhhw..", "..wha.ahw..", ".wa.....aw."],
+	14: [".....w.....", ".....ww....", "....whw....", "..w.whhw...", "..whhhhw.w.", ".whhyyhhhw.", ".whyyyyhhw.", ".ahyyyyhha.", "..ahyyhha..", "...aaaaa..."],
+	0: ["...........", "..www...ww.", "..wha...hw.", "...ahh.hh..", "....ahhh...", ".....ah....", "....hha....", "...hha.....", "..hha......", ".hha.......", "..........."],
+	1: ["....y......", "....yw...y.", "...yww..yy.", "..ywhhyhy..", "y.hwhhhhy..", "yhwhwwwyhh.", ".hhhwwwhhy.", ".ahhwyhhha.", "..ahhhhha..", "...aaaaa...", "..........."],
+	2: [".....w.....", "....www....", ".....w.....", ".y.wwwww.y.", "yy.whhhw.yy", ".y.whhhw.y.", "...waaaw...", ".....w.....", "....www....", ".....w....."],
+	3: ["........whh", "......whhh.", "....wwhhh..", "...whhhh.w.", "..whhhh.h..", ".wwwhha....", "wyywwah....", "yhyywa.....", "yhhya......", ".yya.......", "..........."],
+	5: [".....www...", "....wwwwh..", "...wwhwhha.", "....whhhaa.", "....yhaaa..", "...yy.aa...", "..yy.......", ".yy....y...", "yy...yyyyy.", ".......y..."],
+	7: ["...wyy.....", "....yhyy...", ".ww.yhhhy..", "..wyyhhha..", "...whhhha..", "...whhhhaa.", "..hhhaahhh.", "..aaahhhhh.", "..yyyyyyyy.", "..aaaaaaaa.", "..........."],
+	9: [".......h...", "..w....wh..", "..ww...h...", "..whw..hhh.", "..whhw...h.", "..whhhw..h.", "..whhhwa...", "..whhwa....", "..whwa.....", "..wwa......", "..wa......."],
+	10: ["....www....", "..wwhhhww..", "wwhhhyhhhww", "whhayyyahhw", "whahhyhhahw", "whahhyhhahw", ".whahyhahw.", ".awhahhhwa.", "..awhhhwa..", "...awhwa...", "....awa...."],
+	"dash": [".....w.....", "....www....", "...wwhww...", "..wwhhhww..", ".wwhhhhhaa.", "....hhh....", "....hha....", "...........", "....hhh....", "....aaa....", "..........."],
+	"skip": ["..w........", "..awwwhh...", "..awwhhhhh.", "..awhhhhhh.", "..ahhhhhhh.", "..ahhhh.aa.", "..a........", "..a........", "..a........", ".aaa.......", "..........."],
+	"gold": ["...yyyyy...", "..ywwyyya..", ".ywyyyyyya.", ".ywyyayyya.", ".yyyyayyya.", ".yyyyayyya.", ".yyyyayyya.", ".yyyyyyyaa.", "..yyyyyaa..", "...aaaaa...", "..........."],
+	"sound": ["...........", ".....w.....", "....ww..w..", "...www...w.", ".wwwww.w.w.", ".wwwww.w.w.", ".wwwww.w.w.", "...www...w.", "....ww..w..", ".....w.....", "..........."],
+	"music": ["...........", "....wwwwww.", "....wwwwww.", "....w....w.", "....w....w.", "....w....w.", "....w....w.", "..www..www.", ".wwww.wwww.", ".wwww.wwww.", "..ww...ww.."],
+	"score": [".....w.....", "....wwh....", "....whh....", "wwwwwhhhhha", ".wwhhhhhha.", "..whhhhha..", "..whhhhha..", ".wwhhahhha.", ".whaa.aaha.", ".a.......a.", "..........."]}
+
+const SHIELDS := {
+	6: {"r": 30.0, "tall": 27.0, "lift": 3.0, "thick": 4.0, "rim": [226, 238, 246], "face": [74, 128, 186], "mark": [255, 209, 104], "edge": "#1d2c47"},
+	4: {"r": 47.0, "tall": 41.0, "lift": 7.0, "thick": 6.0, "rim": [250, 199, 96], "face": [176, 48, 66], "mark": [255, 232, 164], "edge": "#3b1626"}}
+
+var sprites := {}
+var arenas: Array[Texture2D] = []
+var effect_sheets: Array[Texture2D] = []
+var pillar_art: Texture2D
+var pond_art: Texture2D
+var flame_sheet: Texture2D
+var bump_sheet: Texture2D
+var outline_look: ShaderMaterial
+var stamps := {}
+
+
+static func picture_at(path: String) -> Texture2D:
+	for ext in [".webp", ".png"]:
+		if ResourceLoader.exists(path + ext):
+			return load(path + ext)
+	push_error("missing art: " + path)
+	return null
+
+
+## Pixel art keeps hard edges without a separate canvas item.
+static func crisp(texture: Texture2D) -> CanvasTexture:
+	var out := CanvasTexture.new()
+	out.diffuse_texture = texture
+	out.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	return out
+
+
+func load_art() -> void:
+	read_toon()
+	for id in FOE_ART:
+		if id and not MOBS.has(id):
+			sprites[id] = picture_at("res://art/units/" + id)
+	for id in MAPS:
+		arenas.append(picture_at("res://art/arenas/" + id))
+	for id in ["dust", "spark", "poof"]:
+		effect_sheets.append(picture_at("res://art/effects/" + id))
+	pillar_art = picture_at("res://art/toys/pillar")
+	pond_art = picture_at("res://art/toys/pond")
+	flame_sheet = crisp(picture_at("res://art/vfx/flame"))
+	bump_sheet = crisp(picture_at("res://art/vfx/bump"))
+	outline_look = ShaderMaterial.new()
+	outline_look.shader = load("res://shaders/outline.gdshader")
+	flat_look = ShaderMaterial.new()
+	flat_look.shader = load("res://shaders/flat.gdshader")
+	var isle: FontFile = load("res://fonts/GongGothicBold.woff")
+	isle.fallbacks = [load("res://fonts/flash.woff")]
+	pen.font = isle
+
+
+static func fade(color: String, a: float) -> Color:
+	return Color(Color.html(color), a)
+
+
+func frame_of() -> int:
+	return int((ui_time if mode in STILL else time) * 8) % FRAMES
+
+
+## Enemies still use the stand-in cells. Toys on a menu play their own show.
+func unit(id: String, x: float, y: float, size: float, flip := false) -> void:
+	if TOYS.has(id):
+		toy(id, menu_cell(mode != "lost"), x, y, size, flip, true)
+		return
+	if MOBS.has(id):
+		mob(MOBS[id], IDLE + int(ui_time * 8) % 12, x, y + size * .32, size / 3.93, flip)
+		return
+	pen.save()
+	pen.translate(x, y)
+	if flip:
+		pen.scale(-1, 1)
+	pen.part(sprites[id], Rect2(frame_of() * CELL, 0, CELL, CELL), -size / 2, -size / 2, size, size)
+	pen.restore()
+
+
+func foe_sprite(e: Foe) -> String:
+	return "boss_guard" if e.guard else FOE_ART[e.type]
+
+
+## How far an enemy is into its wind-up. 0 is idle, 1 is the moment of release.
+func windup(e: Foe) -> float:
+	if e.leap:
+		return 0
+	if e.swing:
+		return clampf(1 - e.t / .65, 0, 1)
+	if e.type == 2 or e.guard:
+		return clampf(1 - e.t / .58, 0, 1)
+	return clampf(1 - e.t / .9, 0, 1) if e.aim else 0.0
+
+
+## White when it has just been hit. A stand-in also carries a red outline.
+func draw_foe(e: Foe, flip: bool) -> void:
+	var id := foe_sprite(e)
+	if MOBS.has(id):
+		mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .78 if e.blink > .05 else 0.0)
+		return
+	var size := e.r * 3.93
+	var rim := 3.0 if e.mini or e.type == 4 else 2.0
+	var m := rim / size
+	var a := size / 2 + rim
+	var left := -m
+	var right := 1 + m
+	if flip:
+		left = 1 + m
+		right = -m
+	pen.shader(outline_look.get_rid())
+	pen.textured(
+		PackedVector2Array([Vector2(e.x - a, e.y - 4 - a), Vector2(e.x + a, e.y - 4 - a), Vector2(e.x + a, e.y - 4 + a), Vector2(e.x - a, e.y - 4 + a)]),
+		PackedVector2Array([Vector2(left, -m), Vector2(right, -m), Vector2(right, 1 + m), Vector2(left, 1 + m)]),
+		sprites[id], Color(.78 if e.blink > .05 else 0.0, m, frame_of() / 8.0, pen.alpha))
+	pen.shader(RID())
+
+
+func hero_art(x: float, y: float, size: float, flip := false) -> void:
+	toy(CAST[hero][1], hero_cell(), x, y, size, flip)
+
+
+## The hero's shape in one flat colour.
+func shade_hero(color: String, a: float, size: float) -> void:
+	toy(CAST[hero][1], hero_cell(), 0, 0, size, false, false, fade(color, a))
+
+
+func diamond(x: float, y: float, r: float, color: Variant) -> void:
+	var d := r * sqrt(2)
+	pen.convex(PackedVector2Array([Vector2(x, y - d), Vector2(x + d, y), Vector2(x, y + d), Vector2(x - d, y)]), color)
+
+
+func star(x: float, y: float, r: float, a: float, color: Variant, edge: Variant = null) -> void:
+	if r <= 0:
+		return
+	var points := PackedVector2Array()
+	for j in 10:
+		points.append(Vector2(x, y) + Vector2.from_angle(a + j * PI / 5 - PI / 2) * r * (.48 if j % 2 else 1.0))
+	if edge != null:
+		pen.stroke(points, edge, r * .26, true)
+	pen.shape(points, color)
+
+
+func glint(x: float, y: float, r: float, color: Variant) -> void:
+	if r <= 0:
+		return
+	var points := PackedVector2Array([Vector2(0, -1), Vector2(.21, -.21), Vector2(.77, 0), Vector2(.21, .21), Vector2(0, 1), Vector2(-.21, .21), Vector2(-.77, 0), Vector2(-.21, -.21)])
+	pen.shape(Transform2D(0, Vector2(r, r), 0, Vector2(x, y)) * points, color)
+
+
+## A block with a lit top and a darker face below it.
+func tile(x: float, y: float, w: float, h: float, z: float, top: String, face: String, edge := "#ffffff24") -> void:
+	pen.rect(x, y + z, w, h, face)
+	pen.rect(x, y, w, h, top)
+	pen.rect(x, y, w, 1.5, edge)
+	pen.rect(x, y, 1.5, h, edge)
+	pen.rect(x + w - 2, y, 2, h + z, "#00000018")
+
+
+func block(x: float, y: float, w: float, top: String, face: String) -> void:
+	w = maxf(1, w)
+	pen.rect(x - w / 2, y - w / 2 + w * .35, w, w, face)
+	pen.rect(x - w / 2, y - w / 2, w, w, top)
+
+
+func solid_box(x: float, y: float, w: float, h: float) -> void:
+	pen.box(x, y, w, h, 1, null, SOLID, 4)
+
+
+func footing(x: float, y: float, r: float, big := false) -> void:
+	pen.oval(x + 3, y + r * .81, r * .95, r * .3, "#10282385")
+	if big:
+		pen.rect(x - 17, y + 14, 34, 5, "#f4c75555")
+
+
+func pedestal(id: String, x: float, y: float, on: bool) -> void:
+	pen.oval(x, y + 21, 23, 6, "#0d231f80")
+	var s := 70.0
+	toon("toys/" + id + "_face")
+	pen.picture(toy_face(id), x - s / 2, y + 22 - s * .87 + (2 * sin(ui_time * 5) if on else 0.0), s, s)
+	pen.shader(RID())
+
+
+func chest(x: float, y: float) -> void:
+	pen.save()
+	pen.translate(x, y)
+	tile(-14, -9, 28, 14, 6, "#b56132", "#743522")
+	tile(-14, -12, 28, 6, 4, "#eea04d", "#a84428")
+	for d in [-11, 6]:
+		tile(d, -12, 5, 19, 3, "#ffda72", "#dd852f")
+	tile(-3, -4, 6, 6, 2, "#fff4aa", "#c07b29")
+	pen.rect(-1, -3, 2, 4, "#663c26")
+	pen.restore()
+
+
+func _cut(facets: Array, turn := 0.0) -> Pen.Stamp:
+	var out := Pen.Stamp.new()
+	for facet in facets:
+		out.add(Transform2D(turn, Vector2.ZERO) * pen.points_of(facet.slice(1)), Color.html(facet[0]))
+	return out
+
+
+func stamp_of(key: String) -> Pen.Stamp:
+	if stamps.has(key):
+		return stamps[key]
+	var out: Pen.Stamp
+	if key == "heart":
+		out = _cut(HEART)
+	elif key == "magnet":
+		out = _cut(MAGNET, -.3)
+	elif key.begins_with("half"):
+		# One side of the heart, broken along a zigzag.
+		var d := 1.0 if key == "half1" else -1.0
+		var side := PackedVector2Array([Vector2(0, -14), Vector2(2.7, -6.3), Vector2(-2.7, -1.4), Vector2(2.7, 4.2), Vector2(0, 14), Vector2(d * 17, 14), Vector2(d * 17, -14)])
+		out = Pen.Stamp.new()
+		for facet in HEART:
+			for piece in Geometry2D.intersect_polygons(pen.points_of(facet.slice(1)), side):
+				out.add(piece, Color.html(facet[0]))
+	else:
+		var style := int(key)
+		out = _cut([["#153f32", 0, -9, 7, -1, 0, 10, -7, -1], [["#a9ed43", "#70ec79", "#a5f96e"][style], 0, -7, 5, -1, 0, 8, -5, -1],
+			["#eaff94", 0, -7, 5, -1, -5, -1], ["#fffff0", 0, -7, 0, -1, -5, -1], ["#2ba95f", 0, 8, 0, -1, 5, -1]], (style - 1) * .18)
+	stamps[key] = out
+	return out
+
+
+func put(key: String, x: float, y: float, r: float) -> void:
+	pen.stamp(stamp_of(key), Transform2D(Vector2(r / 14, 0), Vector2(0, r / 14), Vector2(x, y)))
+
+
+func shard(g: Gem, x: float, y: float, scale := 1.0) -> void:
+	put(str(g.style), x, y, (19 if g.v > .25 else 16) * scale)
+
+
+func icon(k: Variant, x: float, y: float, color: String) -> void:
+	var key := "icon%s%s" % [k, color]
+	if not stamps.has(key):
+		var out := Pen.Stamp.new()
+		var tones := {"h": Color.html(color), "a": Color.html("#73503a"), "w": Color.html("#fffbe3"), "y": Color.html("#ffc04a")}
+		for shadow in [true, false]:
+			for i in RELICS[k].size():
+				var row: String = RELICS[k][i]
+				for j in row.length():
+					if row[j] == ".":
+						continue
+					if shadow:
+						out.add_rect(j * 4 - 1, i * 4 - 1, 6, 6, Color.html("#15130f"))
+					else:
+						out.add_rect(j * 4, i * 4, 4, 4, tones[row[j]])
+		stamps[key] = out
+	pen.stamp(stamps[key], Transform2D(0, Vector2(roundf(x) - 22, roundf(y) - 22)))
+
+
+static func lit(rgb: Array, k: float) -> Color:
+	return Color(clampf(rgb[0] * k / 255, 0, 1), clampf(rgb[1] * k / 255, 0, 1), clampf(rgb[2] * k / 255, 0, 1))
+
+
+## A curved shield standing upright on the ground circle around its owner.
+## The wall is cut into plates. Plates facing away show their wooden back and are drawn behind the owner.
+func shield_art(e: Foe, front: bool) -> void:
+	if e.guard:
+		if (sin(e.angle) >= 0) == front:
+			var side := posmod(roundi(e.angle / TAU * SHIELD_TURNS), SHIELD_TURNS)
+			mob("king_shield", side, e.x + 47 * cos(e.angle), e.y + 47 * sin(e.angle) * (1.0 if front else .72) + 16, e.r)
+		return
+	var kit: Dictionary = SHIELDS[e.type]
+	var r: float = kit.r
+	var n := 8
+	# Height runs 0 to 1. The top edge crowns and the bottom closes to a point.
+	var top := func(u: float) -> float: return 1 - .13 * u * u
+	var foot := func(u: float) -> float: return .34 * pow(absf(u), 1.7)
+	var at := func(u: float, v: float, d := 0.0) -> Vector2:
+		var t := e.angle + u * SHIELD_SPAN
+		var s := sin(t)
+		# The far side sits a little closer, so it never floats off the owner's head.
+		return Vector2(e.x + (r - d) * cos(t), e.y + (r - d) * s * (.72 if s < 0 else 1.0) - kit.lift - v * kit.tall)
+	# A hair of overlap hides the seams between plates.
+	var quad := func(u: float, w: float, low0: float, low1: float, high0: float, high1: float, color: Color, d := 0.0) -> void:
+		pen.shape(PackedVector2Array([at.call(u, low0, d), at.call(w + .02, low1, d), at.call(w + .02, high1, d), at.call(u, high0, d)]), color)
+	var plates := []
+	for i in n:
+		var u := -1 + 2.0 * i / n
+		var w := u + 2.0 / n
+		var t := e.angle + (u + w) / 2 * SHIELD_SPAN
+		if (sin(t) >= 0) == front:
+			plates.append([u, w, t])
+	if plates.is_empty():
+		return
+	plates.sort_custom(func(a: Array, b: Array) -> bool: return sin(a[2]) < sin(b[2]))
+	for o in plates:
+		for d in [0.0, kit.thick]:
+			pen.stroke(PackedVector2Array([at.call(o[0], foot.call(o[0]), d), at.call(o[1], foot.call(o[1]), d), at.call(o[1], top.call(o[1]), d), at.call(o[0], top.call(o[0]), d)]), kit.edge, 3.5, true)
+	for o in plates:
+		var u: float = o[0]
+		var w: float = o[1]
+		var f0: float = foot.call(u)
+		var f1: float = foot.call(w)
+		var t0: float = top.call(u)
+		var t1: float = top.call(w)
+		# Key light from the upper left.
+		var light := .86 - .26 * cos(o[2]) + .1 * sin(o[2])
+		if front:
+			quad.call(u, w, f0, f1, t0, t1, lit(kit.rim, light))
+			if absf(u + w) / 2 <= 1 - 1.5 / n:
+				quad.call(u, w, f0 + .13, f1 + .13, t0 - .11, t1 - .11, lit(kit.face, light))
+				quad.call(u, w, .52, .52, t0 - .11, t1 - .11, lit(kit.face, light * 1.2))
+		else:
+			quad.call(u, w, f0, f1, t0, t1, lit([134, 88, 58], light), kit.thick)
+			quad.call(u, w, .52, .52, .66, .66, lit([84, 52, 42], light), kit.thick)
+		pen.shape(PackedVector2Array([at.call(u, t0), at.call(w + .02, t1), at.call(w + .02, t1, kit.thick), at.call(u, t0, kit.thick)]), lit(kit.rim, 1.12))
+	# The emblem wraps round the middle plates, so it narrows as the shield turns.
+	if front and sin(e.angle) > .12:
+		pen.shape(PackedVector2Array([at.call(0, .86, -1), at.call(.3, .55, -1), at.call(0, .2, -1), at.call(-.3, .55, -1)]), kit.edge)
+		var inner := [at.call(0, .78, -1), at.call(.21, .55, -1), at.call(0, .29, -1), at.call(-.21, .55, -1)]
+		for i in 4:
+			pen.shape(PackedVector2Array([inner[i], inner[(i + 1) % 4], at.call(0, .55, -1)]), lit(kit.mark, [.92, .72, .84, 1.1][i]))
+
+
+## The open side, where a hit counts.
+func weak_spot(x: float, y: float) -> void:
+	var s := 1 + .14 * sin(ui_time * 5)
+	pen.glow(x, y, 15, "#7ff0cc88")
+	glint(x, y, 10 * s, "#12423c")
+	glint(x, y, 7.5 * s, "#a4ebd2")
+	glint(x, y, 3.4 * s, "#f4fff8")
+
+
+func draw_map(index: int) -> void:
+	toon("arenas/" + MAPS[index])
+	pen.picture(arenas[index], 0, 0, W, H)
+	pen.shader(RID())
+
+
+## The floor: backdrop and the block rail.
+func board_floor() -> void:
+	# While the arena bends, the next backdrop fades in over the last one.
+	var k := 1.0 if morph.is_empty() else morph_ease()
+	var from: int = field if morph.is_empty() else morph.from
+	draw_map(from)
+	if morph.size():
+		pen.save()
+		pen.alpha = k
+		draw_map(field)
+		pen.restore()
+	draw_rail()
+
+
+## Pillars, the pond and doors are objects, never part of a backdrop.
+func board_things() -> void:
+	for r in rocks:
+		if r.barrier:
+			continue
+		if r.hw:
+			pen.box(r.x - r.hw + 7, r.y + r.hh * .1, r.hw * 2 + 3, r.hh * .9 + 3, 8, "#331f576b")
+			toon("toys/pillar")
+			pen.picture(pillar_art, r.x - r.hw, r.y - r.hh, r.hw * 2, r.hh * 2)
+			pen.shader(RID())
+		else:
+			pen.save()
+			pen.translate(r.x, r.y)
+			pen.scale(r.r / 82, r.r / 82)
+			_pond()
+			pen.restore()
+	for g in gates:
+		pen.save()
+		pen.translate(g.x, g.y)
+		pen.scale(g.r / 25, g.r / 25)
+		pen.ring(0, 0, 29, "#493c32")
+		pen.ring(0, 0, 25, "#e4b75b", 5)
+		pen.ring(0, 0, 21, "#31535c")
+		for i in 4:
+			star(14 * cos(time + i * PI / 2), 14 * sin(time + i * PI / 2), 5, time, CREAM)
+		pen.restore()
+
+
+func _pond() -> void:
+	pen.oval(7, 6, 82, 82, "#331f576b")
+	toon("toys/pond")
+	pen.picture(pond_art, -110, -110, 220, 220)
+	pen.shader(RID())
+	for o in [[-26, -6, 17], [18, 20, 13], [10, -27, 10]]:
+		var shift := 3 * sin(time * 1.4 + o[0])
+		var from := Vector2(o[0] - o[2] + shift, o[1])
+		var to := Vector2(o[0] + o[2] + shift, o[1])
+		var mid := Vector2(o[0] + shift, o[1] - 6)
+		var wave := PackedVector2Array()
+		for i in 9:
+			var t := i / 8.0
+			wave.append(from.lerp(mid, t).lerp(mid.lerp(to, t), t))
+		pen.stroke(wave, "#ffffff99", 4)
+	for o in [[-34, 26, 1.0], [35, -12, .8]]:
+		pen.save()
+		pen.translate(o[0], o[1])
+		pen.scale(o[2], o[2])
+		var pad := PackedVector2Array([Vector2.ZERO])
+		for i in 25:
+			pad.append(Vector2.from_angle(lerpf(.35, TAU - .35, i / 24.0)) * 15)
+		pen.stroke(pad, "#2b2138", 4, true)
+		pen.convex(pad, "#7ed38d")
+		pen.restore()
+
+
+func draw_barrier() -> void:
+	var t := barrier.t
+	var up := barrier.up
+	var owner := barrier.owner
+	var parts := barrier.parts
+	var h := roundf(22 * clampf(minf(3 - t, t) * 6, 0, 1))
+	if not up:
+		pen.dash = 4
+		pen.gap = 6
+		pen.line(owner.x, owner.y, parts[1].x, parts[1].y, "#dcc0ffa6", 2)
+		pen.dash = 0
+	for o in parts:
+		pen.box(o.x - 19, o.y - 19, 38, 38, 3, "#20153199")
+		if not up:
+			pen.box(o.x - 19, o.y - 19, 38, 38, 3, null, "#dbacff", 2)
+			pen.box(o.x - 19 * t, o.y - 19 * t, 38 * t, 38 * t, 3, null, "#efd4ff", 2)
+			tile(o.x - 12, o.y - 5, 24, 9, 4, "#8667a8", "#594974")
+			continue
+		tile(o.x - 19, o.y - 9, 38, 21, 6, "#685880", "#372e52")
+		tile(o.x - 16, o.y - h, 32, h + 7, 5, "#967ea5", "#4d405e")
+		tile(o.x - 19, o.y - h - 10, 38, 20, 4, "#d8c5b1", "#675082")
+		tile(o.x - 14, o.y - h - 7, 28, 14, 2, "#79649a", "#463258")
+		diamond(o.x, o.y - h, 5, "#edd7ff")
+	if up:
+		solid_box(parts[0].x - 20, parts[0].y - h - 11, parts[-1].x - parts[0].x + 40, h + 30)

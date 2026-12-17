@@ -1,0 +1,4 @@
+{
+	"toy": {"border": 0.34, "soft": 0.02, "shade": "#9980bf", "deep": 0.8, "glow": 0.1, "colour": 1.0, "line": 5.0, "own": 1.0, "dark": 0.62, "ink": "#261c33", "inner": 0.8},
+	"map": {"border": 0.42, "soft": 0.02, "shade": "#8673b8", "deep": 0.8, "glow": 0.06, "colour": 1.0}
+}
