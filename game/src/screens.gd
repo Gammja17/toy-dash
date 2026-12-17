@@ -26,6 +26,8 @@ var toast := ""
 var confirm_at := 0.0
 var board_from := "home"
 var name_box: CanvasLayer
+## 0 shows all-time runs, a day number shows that day's challenge runs.
+var board_day := 0
 
 
 # Pieces
@@ -142,14 +144,73 @@ func home_ui() -> void:
 	pen.text(CAST[hero][0], 210, 566, 28, WHITE)
 	pen.text(CAST[hero][3], 210, 598, 16, CREAM)
 	pill(30, 640, 360, 78, "탐험 시작", go_ready)
-	pill(30, 732, 175, 56, "캐릭터", open_shop, false)
-	pill(215, 732, 175, 56, "랭킹", open_board, false)
+	daily_today()
+	pill(30, 732, 110, 56, "캐릭터", open_shop, false)
+	pill(150, 732, 120, 56, "오늘의 도전", open_daily, not daily_paid)
+	pill(280, 732, 110, 56, "랭킹", open_board, false)
 	not_stored(806)
 
 
 func go_home() -> void:
 	buttons = []
 	mode = "home"
+
+
+func open_daily() -> void:
+	sample("bookFlip1", .15)
+	buttons = []
+	mode = "daily"
+
+
+func begin_daily() -> void:
+	sample("handleCoins", .12)
+	start({"daily": daily_today()})
+	save()
+
+
+## The result screen's retry plays the same kind of run again.
+func again() -> void:
+	if run_kit.get("daily", {}).size():
+		begin_daily()
+	else:
+		begin_run()
+
+
+func _daily_card(y: float, h: float) -> void:
+	pen.box(19, y, 382, h, 16, "#0d1f23a6")
+	pen.box(19, y, 382, h, 16, "#ffffff14", "#ffffff38", 1.5)
+
+
+func daily_ui() -> void:
+	var d := daily_today()
+	var date := Time.get_date_dict_from_unix_time(d.day * 86400)
+	menu_back(true)
+	pen.text("오늘의 도전", 210, 96, 38, WHITE)
+	pen.text("%d월 %d일  모두 같은 판이에요" % [date.month, date.day], 210, 136, 16, CREAM)
+	coin_text(18, 39)
+	sound_switches()
+	_daily_card(172, 84)
+	icon("skip", 53, 214, CREAM)
+	pen.text(FIELDS[index_for(d.start)], 87, 200, 20, WHITE, "left")
+	pen.text("웨이브 %d부터 시작" % d.start, 87, 230, 15, "#d0e3d8", "left")
+	_daily_card(266, 84)
+	if d.rule == "augs":
+		icon(d.augs[0], 45, 308, ELEMENT[d.augs[0]])
+		icon(d.augs[1], 63, 308, ELEMENT[d.augs[1]])
+	else:
+		icon("dash" if d.rule == "dash" or d.rule == "crowd" else "gold" if d.rule == "rich" else "score", 53, 308, CREAM)
+	pen.text(d.title, 87, 294, 20, WHITE, "left")
+	var line: String = d.line if d.rule != "augs" else "%s, %s" % [AUGMENTS[d.augs[0]], AUGMENTS[d.augs[1]]]
+	fit(line, 87, 324, 15, 300, "#d0e3d8")
+	_daily_card(360, 84)
+	icon("gold", 53, 402, GOLD)
+	pen.text("웨이브 %d 도달" % d.goal, 87, 388, 20, WHITE, "left")
+	pen.text("하루 한 번 보상", 87, 418, 15, "#d0e3d8", "left")
+	pen.text("받음" if daily_paid else "%d G" % DAILY_PRIZE, 385, 402, 20, ICE if daily_paid else GOLD, "right")
+	pen.text("오늘 최고 %s점" % commas(daily_best) if daily_best else "아직 도전 기록이 없어요", 210, 476, 17, CREAM)
+	unit(CAST[hero][1], 210, 572, 150)
+	pill(30, 640, 360, 78, "도전 시작", begin_daily)
+	pill(110, 732, 200, 56, "돌아가기", go_home, false)
 
 
 func go_ready() -> void:
@@ -407,6 +468,7 @@ static func commas(n: int) -> String:
 
 func open_board() -> void:
 	sample("bookFlip1", .15)
+	board_day = run_kit.get("daily", {}).get("day", 0) if mode == "lost" else 0
 	board_from = mode
 	board_note = ""
 	buttons = []
@@ -515,10 +577,25 @@ func _board_row(r: Dictionary, place: int, y: float) -> void:
 	fit(commas(r.score), 389, y + 26, 21, 122, GOLD, "right")
 
 
+func _board_show(day: int) -> void:
+	board_day = day
+	sample("click_001", .1)
+
+
+func _board_tab(x: float, label: String, on: bool, go: Callable) -> void:
+	var held := down(x, 78, 130, 30)
+	pen.box(x, 78, 130, 30, 10, ICE if on else "#41675b" if held else "#0d1f2399")
+	pen.text(label, x + 65, 93, 15, "#10302a" if on else WHITE)
+	pen.restore()
+	button(x, 78, 130, 30, go)
+
+
 func board_ui() -> void:
 	menu_back(true)
-	pen.text("랭킹", 210, 58, 38, WHITE)
-	pen.text("이 기기의 최고 기록", 210, 94, 15, CREAM)
+	pen.text("랭킹", 210, 54, 36, WHITE)
+	var today: int = day_now.call()
+	_board_tab(76, "전체 기록", board_day == 0, _board_show.bind(0))
+	_board_tab(214, "오늘의 도전", board_day == today, _board_show.bind(today))
 	var held := down(19, 116, 382, 50)
 	pen.box(19, 116, 382, 50, 14, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
 	pen.text("내 이름", 37, 142, 15, "#b9cfc6", "left")
@@ -526,7 +603,7 @@ func board_ui() -> void:
 	pen.text("바꾸기", 385, 142, 16, GOLD, "right")
 	pen.restore()
 	button(19, 116, 382, 50, edit_name)
-	var list := board_list()
+	var list := board_list(board_day)
 	for i in mini(list.size(), BOARD_ROWS):
 		var at := i
 		# Always keep the player's own line in view.
@@ -540,7 +617,10 @@ func board_ui() -> void:
 		pen.text("아직 기록이 없어요", 210, 440, 24, WHITE)
 		pen.text("첫 번째 이름을 남겨 보세요", 210, 474, 16, CREAM)
 	fit(board_note, 210, 626, 15, 370, ICE, "center")
-	pill(30, 644, 360, 72, "탐험 시작", go_ready)
+	if board_day:
+		pill(30, 644, 360, 72, "오늘의 도전", open_daily)
+	else:
+		pill(30, 644, 360, 72, "탐험 시작", go_ready)
 	pill(110, 732, 200, 56, "돌아가기", close_board, false)
 
 
@@ -601,22 +681,25 @@ func _paused() -> void:
 func _result() -> void:
 	pen.text("%d 점" % score, 210, 300, 41, GOLD)
 	var at := board_place()
-	var line := "최고 %d점     최고 웨이브 %d" % [maxi(score, high), best]
+	var today: Dictionary = run_kit.get("daily", {})
+	var line := "오늘 최고 %s점" % commas(maxi(score, daily_best)) if today.size() else "최고 %d점     최고 웨이브 %d" % [maxi(score, high), best]
 	if at.size():
 		line = "%d위%s     " % [at.rank, " 신기록" if at.record else ""] + line
 	pen.text(line, 210, 347, 16, CREAM)
 	pen.text("처치 %d     돌진 %d     최고 %d콤보" % [kills, swipes, record], 210, 392, 17, WHITE)
 	pen.text("전투 %.1f초     획득 +%d G" % [run_time, earned], 210, 426, 16, ICE)
+	if today.size() and not demise.size():
+		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 466, 16, GOLD)
 	if demise.size():
 		pen.text("%s에 쓰러졌어요" % demise.why, 210, 466, 16, RED)
-	pill(49, 512, 322, 62, "한 번 더", begin_run)
+	pill(49, 512, 322, 62, "한 번 더", again)
 	pill(49, 592, 156, 58, "메인 화면", go_home, false)
 	pill(215, 592, 156, 58, "랭킹", open_board, false)
 	if at.size():
 		var tip := ""
 		if at.next.size():
 			tip = "%d위 %s까지 %d점" % [at.rank - 1, at.next.name, at.next.score - score + 1]
-		elif board_list().size() > 1:
+		elif board_list(board_run.daily).size() > 1:
 			tip = "지금 1위예요. 자리를 지켜 보세요"
 		fit(tip, 210, 684, 18, 330, ICE, "center")
 	pen.text("보유 %d G" % bank, 210, 720, 18, GOLD)

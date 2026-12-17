@@ -1,6 +1,7 @@
 extends Node
 ## Saving, shop, names and broken files. Run: godot --headless --path . res://tests/checks.tscn
 
+const Core := preload("res://src/core.gd")
 const SAVE := "user://check_save.json"
 const BOARD := "user://check_board.json"
 var failed := 0
@@ -88,6 +89,64 @@ func _ready() -> void:
 		g.frame(.016)
 		expect("broken file: " + text.left(30), g.bank == 0 and g.owned == [0] and g.hero == 0 and g.gear_aug == -1 and g.board_list().is_empty())
 		drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 4
+	g.next_wave()
+	for i in 80:
+		g.frame(.016)
+	var king: Variant = null
+	for e in g.foes:
+		if e.guard:
+			king = e
+	expect("wave 5 brings the shield king", king != null)
+	g.harm(king, king.h - king.full / 2, Core.Pt.new(king.x - cos(king.angle) * 60, king.y - sin(king.angle) * 60), true)
+	expect("half life makes him angry", king.rage and king.h > 0)
+	g.hp = 99
+	var slammed := false
+	var dizzy := false
+	for i in 900:
+		g.frame(.016)
+		slammed = slammed or king.slam != null
+		if king.dazed > 0 and not dizzy:
+			dizzy = true
+			var front := Core.Pt.new(king.x + cos(king.angle) * 60, king.y + sin(king.angle) * 60)
+			expect("a dizzy king can be hit from the front", g.vulnerable(king, front) and not g.shield(king))
+	expect("an angry king marks a slam and gets dizzy", slammed and dizzy)
+	drop(g)
+	clear()
+	g = fresh()
+	g.day_now = func() -> int: return 20800
+	var d: Dictionary = g.daily_of(20800)
+	expect("the same day gives the same challenge", d == g.daily_of(20800))
+	var rules := {}
+	for day in range(20000, 20060):
+		rules[g.daily_of(day).rule] = true
+	expect("every rule comes up", rules.size() == g.DAILY_RULES.size())
+	g.bank = 7
+	g.begin_daily()
+	expect("the challenge is free and starts on its wave", g.bank == 7 and g.room == d.start and not g.first and g.mode == "play")
+	for i in d.goal - d.start:
+		g.next_wave()
+	expect("reaching the goal pays once", g.bank == 7 + g.DAILY_PRIZE and g.daily_paid)
+	g.next_wave()
+	expect("and only once", g.bank == 7 + g.DAILY_PRIZE)
+	g.score = 500
+	g.give_up()
+	expect("a daily run stays off the main board", g.board_list().is_empty() and g.board_list(20800).size() == 1 and g.daily_best == 500)
+	g.again()
+	expect("retry plays the challenge again", g.run_kit.has("daily") and g.room == d.start)
+	drop(g)
+	g = fresh()
+	g.day_now = func() -> int: return 20800
+	g.daily_today()
+	expect("today's record survives a restart", g.daily_paid and g.daily_best == 500 and g.bank == 7 + g.DAILY_PRIZE)
+	g.day_now = func() -> int: return 20801
+	g.daily_today()
+	expect("a new day opens a new prize", not g.daily_paid and g.daily_best == 0)
+	drop(g)
+	clear()
 	put(BOARD, "{\"name\":5,\"runs\":[{\"score\":10,\"hero\":77},{\"score\":\"x\"},3,{\"name\":\"가나다라마바사아자차\",\"score\":50,\"wave\":2,\"hero\":1}]}")
 	g = fresh()
 	expect("bad rows are dropped", g.board_list().size() == 1 and g.board_list()[0].name == "가나다라마바사아")

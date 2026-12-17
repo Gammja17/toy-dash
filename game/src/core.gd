@@ -113,6 +113,10 @@ class Foe extends Pt:
 	var turn_wait := 0.0
 	var fan_set := false
 	var fan := 0.0
+	## The guard boss below half life: a faster shield, ground slams and a dizzy spell after each.
+	var rage := false
+	var slam: Timed
+	var slam_wait := 0.0
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
@@ -339,6 +343,10 @@ var best := 0
 var high := 0
 var stored := true
 var gear_aug := -1
+## Today's challenge: which day it was, the best score that day and whether the prize was paid.
+var daily_day := -1
+var daily_best := 0
+var daily_paid := false
 
 # Clocks: ui_time always runs, clock stops while aiming, time only runs in the field
 var ui_time := 0.0
@@ -510,7 +518,8 @@ func base_damage() -> int:
 
 
 func shield(e: Foe) -> bool:
-	return e.type == 6 or e.type == 4 and e.guard
+	# A dizzy guard boss has dropped its shield.
+	return e.type == 6 or e.type == 4 and e.guard and e.dazed <= 0
 
 
 func foe_name(e: Foe) -> String:
@@ -526,7 +535,7 @@ func note(t: String, col := GOLD) -> void:
 
 
 func add_score(n: float) -> void:
-	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) + .5)
+	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) * run_kit.get("mult", 1.0) + .5)
 
 
 ## 1 to 0 over a short wobble, shared by anything that eases in and out.
@@ -552,6 +561,10 @@ func load_save() -> void:
 		hero = 0
 	sound = not is_same(v.get("sound"), false)
 	music = not is_same(v.get("music"), false)
+	if v.get("daily") is Dictionary:
+		daily_day = whole(v.daily.get("day"))
+		daily_best = whole(v.daily.get("best"))
+		daily_paid = is_same(v.daily.get("paid"), true)
 	if v.has("aug"):
 		var aug := whole(v.aug)
 		if aug < LIMIT.size() and LIMIT[aug] > 0:
@@ -586,4 +599,6 @@ func save() -> void:
 	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
 	if gear_aug >= 0:
 		data.aug = gear_aug
+	if daily_day > 0:
+		data.daily = {"day": daily_day, "best": daily_best, "paid": daily_paid}
 	write_json(save_path, data)

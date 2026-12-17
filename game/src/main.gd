@@ -82,7 +82,7 @@ func _go_back() -> void:
 		"pause": _resume()
 		"shop": _cancel_buy() if buying >= 0 else close_shop()
 		"board": close_board()
-		"ready", "lost": go_home()
+		"ready", "lost", "daily": go_home()
 		"home": get_tree().quit()
 
 
@@ -149,6 +149,7 @@ func paint() -> void:
 	match mode:
 		"home": home_ui()
 		"ready": ready_ui()
+		"daily": daily_ui()
 		"shop": shop_ui()
 		"board": board_ui()
 		"pause", "lost": camp_menu()
@@ -535,6 +536,8 @@ func _warnings(e: Foe) -> void:
 func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	if e.volley:
 		pen.ring(e.volley.x, e.volley.y, 14 + e.volley.t * 90, RED, 3)
+	if e.slam:
+		_slam_mark(e.slam)
 	var hit := false
 	var deflect := false
 	for s in route:
@@ -563,10 +566,14 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	pen.translate(-e.x, -foot)
 	if shield(e):
 		shield_art(e, false)
+	elif e.guard and e.dazed > 0:
+		_dropped_shield(e)
 	draw_foe(e, p.x < e.x)
 	if shield(e):
 		shield_art(e, true)
 	pen.restore()
+	if e.guard and e.dazed > 0:
+		_dizzy(e)
 	cast_glint(e)
 	_threat(e, hit)
 	if e.full > 1 and (e.type != 4 or drag):
@@ -583,6 +590,35 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		var h := e.y - e.r - (26 if e.full > 1 else 14)
 		pen.poly([e.x - 7, h - 6, e.x + 7, h - 6, e.x, h + 5], "#533329")
 		pen.poly([e.x - 5, h - 5, e.x + 5, h - 5, e.x, h + 3], GOLD)
+
+
+## The ring closes on the spot the king will slam. A filled disc grows inside it.
+func _slam_mark(q: Timed) -> void:
+	var k := clampf(1 - q.t / SLAM_TIME, 0, 1)
+	pen.ring(q.x, q.y, SLAM_R, "#ff9a3c30")
+	pen.ring(q.x, q.y, SLAM_R, "#36192780", 4)
+	pen.ring(q.x, q.y, SLAM_R, "#ffb347", 2.5)
+	pen.ring(q.x, q.y, maxf(1, SLAM_R * k), "#ffb34755")
+	pen.ring(q.x, q.y, maxf(1, SLAM_R * k), "#ffd27a", 1.5)
+	pen.text("!", q.x, q.y - 2, 24, GOLD)
+
+
+## While dizzy the king's shield lies on the ground beside him.
+func _dropped_shield(e: Foe) -> void:
+	var keep_alpha := pen.alpha
+	pen.alpha = keep_alpha * .55
+	var side := posmod(roundi(e.angle / TAU * SHIELD_TURNS), SHIELD_TURNS)
+	mob("king_shield", side, e.x + 52 * cos(e.angle), e.y + 52 * sin(e.angle) * .72 + 22, e.r)
+	pen.alpha = keep_alpha
+
+
+func _dizzy(e: Foe) -> void:
+	var top := e.y - e.r * 1.9 - 6
+	for i in 3:
+		var a := time * 5 + TAU * i / 3
+		star(e.x + 22 * cos(a), top + 7 * sin(a), 7, a, GOLD, "#533329")
+	pen.box(e.x - 28, top - 33, 56, 24, 11, "#0a1828e0")
+	pen.text("빈틈!", e.x, top - 21, 15, GOLD)
 
 
 # Things on the ground and in the air
@@ -839,7 +875,7 @@ func _hud(route: Array[Seg]) -> void:
 	if chief and not drag:
 		var y := 661 if p.y < 177 else 110
 		pen.box(72, y, 276, 27, 10, "#152121ef")
-		pen.text("BOSS", 102, y + 13, 13, GOLD)
+		pen.text("BOSS", 102, y + 13, 13, RED if chief.rage else GOLD)
 		_life_bar(chief, 132, y + 8, 159)
 		pen.text("%d/%d" % [chief.h, chief.full], 319, y + 13, 12, WHITE)
 	if first and not drag:

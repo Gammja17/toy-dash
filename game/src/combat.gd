@@ -2,6 +2,10 @@ extends "res://src/board.gd"
 ## The fight: waves, enemies, damage, pickups, augments and the touch controls.
 
 const GUARD_WAIT := .4
+const SLAM_R := 72.0
+const SLAM_TIME := 1.15
+const SLAM_DAZE := 1.35
+const SLAM_EVERY := 4.6
 const GUARD_SPEED := 2.4
 const NONE := -99.0
 
@@ -56,6 +60,22 @@ func start(kit := {}) -> void:
 	if aug >= 0 and LIMIT[aug] > 0:
 		levels[aug] = 1
 		perks = [aug]
+	var today: Dictionary = kit.get("daily", {})
+	if today.size():
+		first = false
+		room = today.start - 1
+		rank = floori(room * .8)
+		stock = rank
+		if today.rule == "augs":
+			for k in today.augs:
+				levels[k] = 1
+				perks.append(k)
+		if today.rule == "glass":
+			cap = 3
+			hp = cap
+		run_kit.mult = 1.5 if today.rule == "glass" else 1.3 if today.rule == "crowd" else 1.0
+		run_kit.dash = today.rule == "dash"
+		run_kit.gold = false
 	drag = null
 	dash = null
 	punch_x = 0
@@ -108,6 +128,8 @@ func next_wave() -> void:
 	rebuild()
 	ghost = null
 	spawn_left = 0 if boss else mini(36, 5 + 2 * room)
+	if run_kit.get("daily", {}).get("rule") == "crowd":
+		spawn_left = spawn_left * 3 / 2
 	spawn_count = 1 if boss else spawn_left
 	if first:
 		enemy(1, 232, 467, 1.6)
@@ -152,7 +174,20 @@ func next_wave() -> void:
 	else:
 		for i in 3:
 			summon()
+	_daily_goal()
 	save()
+
+
+## Reaching the goal wave of today's challenge pays once a day.
+func _daily_goal() -> void:
+	var today: Dictionary = run_kit.get("daily", {})
+	if today.is_empty() or room < today.goal or daily_paid or daily_day != today.day:
+		return
+	daily_paid = true
+	bank += DAILY_PRIZE
+	earned += DAILY_PRIZE
+	note("오늘의 도전 성공  +%d G" % DAILY_PRIZE)
+	sample("handleCoins", .2)
 
 
 func _portal(type: int, x: float, y: float, t: float, mini := false) -> void:
@@ -299,7 +334,7 @@ func rest_now() -> void:
 
 
 func pay(n: float) -> void:
-	gold_part += n * (1.5 if run_kit.get("gold", false) else 1.0)
+	gold_part += n * (1.5 if run_kit.get("gold", false) else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
 	var coins := floori(gold_part)
 	gold_part -= coins
 	bank += coins
@@ -693,6 +728,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		e.volley.t = .45
 		if not e.leap:
 			e.warp = true
+	if e.guard and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
+		_enrage(e)
 	var far := span(e, source)
 	if not far:
 		far = 1
@@ -846,7 +883,56 @@ func _melee_step(e: Foe, moving: bool) -> void:
 	e.t = maxf(1.6, e.cd)
 
 
-## Half a turn takes 1.7 seconds in all, long enough to dash past and strike the back.
+## The king loses his temper at half life. Two teeth join in and the slams begin once the warp is over.
+func _enrage(e: Foe) -> void:
+	e.rage = true
+	e.slam_wait = 2.2
+	note("태엽 왕이 화났다!", RED)
+	sample("creature_roar_01", .2, .8)
+	shake = maxf(shake, 10)
+	for i in 2:
+		if portals.size() + foes.size() < 7:
+			summon(1)
+
+
+## A ring marks where the player stood. Stay inside when it closes and it hurts.
+## The king then stands dizzy with his shield down, open from every side.
+func _step_slam(e: Foe, dt: float, moving: bool) -> void:
+	if e.slam:
+		e.slam.t -= dt
+		if e.slam.t > 0:
+			return
+		var q := e.slam
+		e.slam = null
+		if span(p, q) <= SLAM_R:
+			hurt(moving, "태엽 왕의 내려찍기", q)
+		act("blast", q.x, q.y, {"r": SLAM_R, "col": "#ffb347"})
+		e.pop = .2
+		e.struck = time
+		shake = maxf(shake, 9)
+		sample("thud3", .3, .7)
+		sample("metal_01", .14, .6)
+		# A warp that started meanwhile goes first.
+		if not e.leap and not e.warp:
+			e.dazed = SLAM_DAZE
+			e.turning = false
+			# No volley warning while he is dizzy.
+			e.t = maxf(e.t, .9)
+		return
+	if e.dazed > 0 or e.leap or e.warp or dash or e.h <= 0:
+		return
+	e.slam_wait -= dt
+	if e.slam_wait > 0:
+		return
+	e.slam = Timed.new(p.x, p.y)
+	e.slam.t = SLAM_TIME
+	e.slam_wait = SLAM_EVERY
+	# The volley waits until the dizzy spell is over.
+	e.t = maxf(e.t, SLAM_TIME + .35)
+	cast_sound(e)
+
+
+## Half a turn takes 1.7 seconds in all, long enough to dash past and strike the back. Angry, about one.
 func _swing_guard(e: Foe, dt: float) -> void:
 	if not e.turning:
 		return
@@ -854,7 +940,7 @@ func _swing_guard(e: Foe, dt: float) -> void:
 	if e.turn_wait > 0:
 		return
 	var gap := atan2(sin(e.turn - e.angle), cos(e.turn - e.angle))
-	var step := GUARD_SPEED * dt
+	var step := GUARD_SPEED * (1.7 if e.rage else 1.0) * dt
 	if absf(gap) <= step:
 		e.angle = e.turn
 		e.turning = false
@@ -1427,6 +1513,11 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 		e.pop -= dt
 	if e.enter > 0:
 		e.enter -= dt
+	if e.rage:
+		_step_slam(e, dt, moving)
+		if e.dazed > 0:
+			e.dazed -= dt
+			return
 	if e.leap or e.warp and not dash:
 		if not dash:
 			_step_warp(e, dt)
@@ -1455,7 +1546,7 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 	if e.guard and not dash:
 		e.turning = true
 		e.turn = a
-		e.turn_wait = GUARD_WAIT
+		e.turn_wait = GUARD_WAIT * (.5 if e.rage else 1.0)
 		e.fan = a
 		e.fan_set = true
 	e.t = e.cd * .72 if e.type == 4 and e.h <= e.full / 2.0 else e.cd
