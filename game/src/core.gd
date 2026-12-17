@@ -42,18 +42,24 @@ const CAST := [
 	["덤프트럭", "truck", 100, "벽에 튕길수록 다음 타격이 강해져요", 2]]
 
 const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike"]
-const FOE_NAMES := ["", "풋내기 검사", "궁수", "철갑 전사", "보스"]
+## Toy names. Types keep their old numbers so saves, logs and rules do not move. See 몬스터_기획.md.
+const FOE_NAMES := ["", "딱딱이", "카드 병정", "북치는 원숭이", "장난감 상자"]
 ## name, colour, seconds between attacks
 const KINDS := {
-	5: ["창기병", "#ff9756", 2.8],
-	6: ["방패 기사", "#9eccff", 2.9],
-	7: ["폭탄 도적", "#ff686d", 3.4],
-	8: ["연금술사", "#d796ff", 4.0],
-	9: ["석궁 사냥꾼", "#ffdf65", 3.7],
-	10: ["사제", "#deb6ff", 3.8],
-	11: ["화약 짐꾼", "#ffc77c", 3.3],
-	12: ["쌍둥이 검사", "#ffdb82", 3.7],
-	13: ["가시 기사", "#c5ef8a", 3.9]}
+	5: ["꼬마 기차", "#ff9756", 2.8],
+	6: ["집게 로봇", "#9eccff", 2.9],
+	7: ["스프링 개구리", "#ff686d", 3.4],
+	8: ["고무 악어", "#d796ff", 4.0],
+	9: ["깜짝 상자", "#ffdf65", 3.7],
+	10: ["오르골", "#deb6ff", 3.8],
+	11: ["풍선 인형", "#ffc77c", 3.3],
+	12: ["요요", "#ffdb82", 3.7],
+	13: ["팽이", "#c5ef8a", 3.9]}
+## One line shown under the name on the wave a kind first comes in.
+const KIND_TIPS := {
+	5: "줄을 긋고 나서 달려와요", 6: "앞은 막혀요. 등을 노려요", 7: "표시한 곳에 뛰어내려요",
+	8: "물웅덩이에 서 있으면 다쳐요", 9: "다섯 발을 연달아 쏴요", 10: "곁의 적을 지켜요. 먼저 깨요",
+	11: "터지면 곁의 적도 다쳐요", 12: "둘을 한 번에 맞혀야 해요", 13: "한 번 튕겨 멈춘 뒤에 맞아요"}
 const INTRO := {2: 6, 3: 11, 4: 5, 6: 10, 7: 13, 8: 12, 9: 8, 11: 7, 12: 9}
 const APPROACH := [0, 52, 5, 43, 24, 18, 36, 8, 6, 4, 5, 42, 0, 34]
 const STRAFE := [0, 9, 26, 11, 9, 14, 14, 17, 12, 30, 14, 15, 18, 14]
@@ -119,6 +125,8 @@ class Foe extends Pt:
 	var rage := false
 	var slam: Timed
 	var slam_wait := 0.0
+	## The toy box boss below half life throws a second bomb here, behind the player.
+	var echo: Pt
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
@@ -533,6 +541,8 @@ func shield(e: Foe) -> bool:
 
 
 func foe_name(e: Foe) -> String:
+	if e.type == 4 and e.guard:
+		return "태엽 왕"
 	return ("큰 " if e.mini else "") + str(FOE_NAMES[e.type] if e.type < 5 else KINDS[e.type][0])
 
 
@@ -540,8 +550,8 @@ func tint() -> String:
 	return "#ffdc74" if levels[9] else "#c3a1ff" if levels[10] else "#81baff" if levels[3] else "#ff9964" if levels[1] else ICE
 
 
-func note(t: String, col := GOLD) -> void:
-	msg = {"t": t, "col": col, "end": clock + 1}
+func note(t: String, col := GOLD, line := "", hold := 1.0) -> void:
+	msg = {"t": t, "col": col, "end": clock + hold, "line": line}
 
 
 func add_score(n: float) -> void:

@@ -296,13 +296,15 @@ func cast_glint(e: Foe) -> void:
 
 
 ## A thrown bomb or flask lands exactly when the circle closes.
-func lob_art(e: Foe) -> void:
+func lob_art(e: Foe, to: Pt = null) -> void:
 	var k := windup(e)
 	if k < .45:
 		return
+	if not to:
+		to = e.aim
 	var u := (k - .45) / .55
-	var x := e.x + (e.aim.x - e.x) * u
-	var y := e.y + (e.aim.y - e.y) * u
+	var x := e.x + (to.x - e.x) * u
+	var y := e.y + (to.y - e.y) * u
 	var h := 66 * sin(u * PI) + 14 * (1 - u)
 	pen.ring(x, y, 5 + 3 * u, "#12181b66")
 	pen.save()

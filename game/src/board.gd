@@ -97,7 +97,8 @@ func feats_check(quiet := false) -> void:
 	for f in FEATS:
 		if feat_done(f) and not feats_known.has(f[0]):
 			feats_known[f[0]] = true
-			if not quiet:
+			# A new enemy tip on screen keeps its place.
+			if not quiet and not (msg.get("line", "") and msg.end > clock):
 				note("업적 달성  %s" % f[1], ICE)
 				chime([784, 1046], .05, .03)
 

@@ -115,6 +115,28 @@ func _ready() -> void:
 			expect("a dizzy king can be hit from the front", g.vulnerable(king, front) and not g.shield(king))
 	expect("an angry king marks a slam and gets dizzy", slammed and dizzy)
 	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 9
+	g.next_wave()
+	for i in 80:
+		g.frame(.016)
+	var box: Variant = null
+	for e in g.foes:
+		if e.type == 4:
+			box = e
+	expect("wave 10 brings the toy box", box != null and not box.guard)
+	var before: int = g.portals.size()
+	g.harm(box, box.h - box.full / 2, Core.Pt.new(box.x, box.y + 60), true)
+	expect("half life makes it angry and it spits two teeth", box.rage and g.portals.size() == before + 2)
+	g.hp = 99
+	var paired := false
+	for i in 900:
+		g.frame(.016)
+		paired = paired or box.echo != null and box.aim != null
+	expect("an angry toy box throws bombs in pairs", paired)
+	drop(g)
 	clear()
 	g = fresh()
 	g.day_now = func() -> int: return 20800

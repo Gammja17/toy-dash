@@ -174,6 +174,8 @@ func next_wave() -> void:
 	else:
 		for i in 3:
 			summon()
+	if not first and INTRO.has(room) and KIND_TIPS.has(INTRO[room]):
+		note("새 적  " + KINDS[INTRO[room]][0], GOLD, KIND_TIPS[INTRO[room]], 2.6)
 	_daily_goal()
 	save()
 	feats_check()
@@ -655,7 +657,7 @@ func hurt(moving: bool, why := "알 수 없는 공격", src: Pt = null, poison :
 			push(angle if angle != NONE else atan2(p.y - src.y, p.x - src.x) if src and span(p, src) > 1 else PI / 2, 520)
 	particles(p.x, p.y, "#db8aff" if poison else RED)
 	if poison:
-		note("독 피해  −1", "#dda0ff")
+		note("물웅덩이  −1", "#dda0ff")
 	if hp == 1:
 		note("마지막 하트", RED)
 	if not hp:
@@ -733,6 +735,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 			e.warp = true
 	if e.guard and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
 		_enrage(e)
+	elif e.type == 4 and not e.guard and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
+		_enrage_box(e)
 	var far := span(e, source)
 	if not far:
 		far = 1
@@ -900,6 +904,21 @@ func _enrage(e: Foe) -> void:
 	for i in 2:
 		if portals.size() + foes.size() < 7:
 			summon(1)
+
+
+## The toy box spits out two teeth beside it, and from now on every bomb comes with a second one.
+func _enrage_box(e: Foe) -> void:
+	e.rage = true
+	note("장난감 상자가 화났다!", RED)
+	sample("creature_roar_01", .2, .9)
+	shake = maxf(shake, 10)
+	var crowd := portals.size() + foes.filter(func(o: Foe) -> bool: return o.h > 0).size()
+	for side in [-1, 1]:
+		if crowd < 8:
+			crowd += 1
+			var q := Pt.new(e.x + side * 62, e.y + 44)
+			keep(q, 10)
+			_portal(1, q.x, q.y, .5)
 
 
 ## A ring marks where the player stood. Stay inside when it closes and it hurts.
@@ -1115,6 +1134,14 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 		e.angle = atan2(p.y - e.y, p.x - e.x)
 		if k == 5:
 			_aim_rush(e)
+		# The angry toy box drops a second bomb beside the first, so stepping sideways is not enough.
+		if k == 4 and e.bomb and e.rage:
+			var far := maxf(1, span(p, e))
+			for side in [1 if e.h % 2 else -1, -1 if e.h % 2 else 1]:
+				e.echo = Pt.new(p.x - (p.y - e.y) / far * 120 * side, p.y + (p.x - e.x) / far * 120 * side)
+				keep(e.echo, 20)
+				if span(e.echo, p) > 90:
+					break
 	if e.t > 0:
 		return
 	var target := e.aim
@@ -1132,6 +1159,11 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 			hurt(moving, foe_name(e) + "의 폭발", target)
 		act("blast", target.x, target.y, {"r": 82.0, "col": "#a66bf0" if k == 4 else "#ff8a3c"})
 		shake = maxf(shake, 6)
+		if k == 4 and e.echo:
+			if span(p, e.echo) <= 82:
+				hurt(moving, foe_name(e) + "의 폭발", e.echo)
+			act("blast", e.echo.x, e.echo.y, {"r": 82.0, "col": "#a66bf0"})
+			e.echo = null
 	if k == 8:
 		var o := Pool.new(target.x, target.y)
 		o.t = 4.2
@@ -1160,7 +1192,7 @@ func _field_step(dt: float, moving: bool) -> void:
 			continue
 		o.tick += dt
 		if o.tick >= .6:
-			hurt(moving, "연금술사의 독", o, true)
+			hurt(moving, "고무 악어의 물웅덩이", o, true)
 			o.tick = 0
 	pools = pools.filter(func(o: Pool) -> bool: return o.t > 0)
 
@@ -1520,7 +1552,7 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 		e.pop -= dt
 	if e.enter > 0:
 		e.enter -= dt
-	if e.rage:
+	if e.rage and e.guard:
 		_step_slam(e, dt, moving)
 		if e.dazed > 0:
 			e.dazed -= dt

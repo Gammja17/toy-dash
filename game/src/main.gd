@@ -520,12 +520,13 @@ func _warnings(e: Foe) -> void:
 		if not q:
 			return
 		var r := 58.0 if k == 8 else 82.0
-		pen.ring(q.x, q.y, r, col + "30")
-		pen.ring(q.x, q.y, r, "#36192780", 4)
-		pen.ring(q.x, q.y, r, col, 2)
-		pen.ring(q.x, q.y, maxf(1, r * e.t / .9), col, 1.5)
-		pen.line(q.x - 7, q.y, q.x + 7, q.y, col, 2)
-		pen.line(q.x, q.y - 7, q.x, q.y + 7, col, 2)
+		for o: Pt in [q, e.echo] if e.echo else [q]:
+			pen.ring(o.x, o.y, r, col + "30")
+			pen.ring(o.x, o.y, r, "#36192780", 4)
+			pen.ring(o.x, o.y, r, col, 2)
+			pen.ring(o.x, o.y, maxf(1, r * e.t / .9), col, 1.5)
+			pen.line(o.x - 7, o.y, o.x + 7, o.y, col, 2)
+			pen.line(o.x, o.y - 7, o.x, o.y + 7, col, 2)
 		_arrow_lane(e, q, 8, "#ff987c")
 	elif k == 5:
 		_arrow_lane(e, q if q else Pt.new(e.x + e.rush.dx * e.rush.left, e.y + e.rush.dy * e.rush.left), e.r + 13, "#ff9078", true)
@@ -826,6 +827,8 @@ func _fight(guide: Array[Seg]) -> void:
 	for e in foes:
 		if e.aim and (e.type == 7 or e.type == 8 or e.type == 4 and e.bomb):
 			lob_art(e)
+			if e.echo:
+				lob_art(e, e.echo)
 	corpse_art()
 	if aim and first:
 		_reticle(aim.x, aim.y, GOLD)
@@ -883,8 +886,14 @@ func _hud(route: Array[Seg]) -> void:
 	if first and not drag:
 		first_guide()
 	if msg.size() and msg.end > clock and not drag:
-		pen.box(83, 143 if chief else 109, 254, 39, 15, "#0a1828f2")
-		pen.text(msg.t, 210, 162 if chief else 128, 16, msg.col)
+		var top := 143.0 if chief else 109.0
+		if msg.get("line", ""):
+			pen.box(63, top, 294, 62, 15, "#0a1828f2")
+			pen.text(msg.t, 210, top + 20, 16, msg.col)
+			pen.text(msg.line, 210, top + 43, 14, CREAM)
+		else:
+			pen.box(83, top, 254, 39, 15, "#0a1828f2")
+			pen.text(msg.t, 210, top + 19, 16, msg.col)
 	if not first or drag:
 		_flare()
 	if first and not drag:
