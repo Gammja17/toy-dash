@@ -12,6 +12,20 @@ const DAILY_RULES := [
 	["glass", "하트 3칸", "하트는 적지만 점수 +50%"],
 	["rich", "골드 2배", "모으는 골드가 두 배예요"],
 	["crowd", "적이 우르르", "적이 1.5배, 점수 +30%"]]
+## id, title, what counts, goal, gold.
+const FEATS := [
+	["k50", "첫 사냥", "kills", 50, 20],
+	["k500", "장난감 청소부", "kills", 500, 60],
+	["c5", "5 콤보", "combo", 5, 20],
+	["c12", "12 콤보", "combo", 12, 80],
+	["w5", "웨이브 5", "wave", 5, 20],
+	["w15", "웨이브 15", "wave", 15, 60],
+	["w25", "웨이브 25", "wave", 25, 150],
+	["b1", "태엽 왕 쓰러뜨리기", "bosses", 1, 40],
+	["b10", "보스 10번 처치", "bosses", 10, 150],
+	["h4", "친구 넷", "heroes", 4, 50],
+	["h8", "장난감 상자 완성", "heroes", 8, 150],
+	["d3", "오늘의 도전 3번 성공", "dailies", 3, 80]]
 const DAILY_STARTS := [1, 3, 5, 7, 9, 11]
 const DAILY_WAVES := 5
 const DAILY_PRIZE := 100
@@ -20,6 +34,8 @@ const DAILY_PRIZE := 100
 var day_now: Callable = func() -> int:
 	return floori((Time.get_unix_time_from_system() + Time.get_time_zone_from_system().bias * 60) / 86400.0)
 var board_data: Dictionary = {}
+## Achievements already done, so each is announced once per launch.
+var feats_known := {}
 var board_run: Dictionary = {}
 var board_note := ""
 
@@ -55,6 +71,45 @@ func daily_today() -> Dictionary:
 		daily_best = 0
 		daily_paid = false
 	return daily_of(day)
+
+
+func feat_value(kind: String) -> int:
+	match kind:
+		"kills": return life_kills
+		"combo": return best_combo
+		"wave": return best
+		"bosses": return life_bosses
+		"heroes": return owned.size()
+		"dailies": return daily_wins
+	return 0
+
+
+func feat_done(f: Array) -> bool:
+	return feat_value(f[2]) >= f[3]
+
+
+func feats_ready() -> int:
+	return FEATS.filter(func(f: Array) -> bool: return feat_done(f) and not feats_paid.has(f[0])).size()
+
+
+## Announces achievements finished since the last look. Quiet the first time, at launch.
+func feats_check(quiet := false) -> void:
+	for f in FEATS:
+		if feat_done(f) and not feats_known.has(f[0]):
+			feats_known[f[0]] = true
+			if not quiet:
+				note("업적 달성  %s" % f[1], ICE)
+				chime([784, 1046], .05, .03)
+
+
+func feat_claim(id: String) -> void:
+	for f in FEATS:
+		if f[0] == id and feat_done(f) and not feats_paid.has(id):
+			feats_paid.append(id)
+			bank += f[4]
+			save()
+			sample("handleCoins", .16)
+			chime([523, 659, 784], .055, .03)
 
 
 static func board_before(a: Dictionary, b: Dictionary) -> bool:

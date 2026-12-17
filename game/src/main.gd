@@ -11,6 +11,7 @@ func _ready() -> void:
 	pen = Pen.new(get_canvas_item())
 	load_art()
 	load_save()
+	feats_check(true)
 	setup_sound()
 	var ramp := Gradient.new()
 	ramp.colors = PackedColorArray([Color.html("#30493e"), Color.html("#101c19")])
@@ -82,7 +83,7 @@ func _go_back() -> void:
 		"pause": _resume()
 		"shop": _cancel_buy() if buying >= 0 else close_shop()
 		"board": close_board()
-		"ready", "lost", "daily": go_home()
+		"ready", "lost", "daily", "feats": go_home()
 		"home": get_tree().quit()
 
 
@@ -150,6 +151,7 @@ func paint() -> void:
 		"home": home_ui()
 		"ready": ready_ui()
 		"daily": daily_ui()
+		"feats": feats_ui()
 		"shop": shop_ui()
 		"board": board_ui()
 		"pause", "lost": camp_menu()

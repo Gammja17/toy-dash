@@ -20,6 +20,8 @@ const WARP_TIME := .6
 const DEATH_TIME := 1.6
 const BASE_REACH := 900.0
 const SKIP_RANK := 4
+## Dash trail looks: name, price. Only the picture changes.
+const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150]]
 const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
 const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 
@@ -347,6 +349,14 @@ var gear_aug := -1
 var daily_day := -1
 var daily_best := 0
 var daily_paid := false
+## Lifetime counts for achievements, and the achievements already paid.
+var life_kills := 0
+var life_bosses := 0
+var best_combo := 0
+var daily_wins := 0
+var feats_paid: Array = []
+var trail_style := 0
+var trails_owned: Array = [0]
 
 # Clocks: ui_time always runs, clock stops while aiming, time only runs in the field
 var ui_time := 0.0
@@ -561,6 +571,20 @@ func load_save() -> void:
 		hero = 0
 	sound = not is_same(v.get("sound"), false)
 	music = not is_same(v.get("music"), false)
+	if v.get("stats") is Dictionary:
+		life_kills = whole(v.stats.get("kills"))
+		life_bosses = whole(v.stats.get("bosses"))
+		best_combo = whole(v.stats.get("combo"))
+		daily_wins = whole(v.stats.get("dailies"))
+	if v.get("feats") is Array:
+		for id in v.feats:
+			if id is String and not feats_paid.has(id):
+				feats_paid.append(id)
+	if v.get("trails") is Array:
+		trails_owned = range(TRAILS.size()).filter(func(i: int) -> bool: return i == 0 or v.trails.has(float(i)))
+	trail_style = whole(v.get("trail"))
+	if not trails_owned.has(trail_style):
+		trail_style = 0
 	if v.get("daily") is Dictionary:
 		daily_day = whole(v.daily.get("day"))
 		daily_best = whole(v.daily.get("best"))
@@ -599,6 +623,10 @@ func save() -> void:
 	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
 	if gear_aug >= 0:
 		data.aug = gear_aug
+	data.stats = {"kills": life_kills, "bosses": life_bosses, "combo": best_combo, "dailies": daily_wins}
+	data.feats = feats_paid
+	data.trails = trails_owned
+	data.trail = trail_style
 	if daily_day > 0:
 		data.daily = {"day": daily_day, "best": daily_best, "paid": daily_paid}
 	write_json(save_path, data)

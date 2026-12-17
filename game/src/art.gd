@@ -43,6 +43,7 @@ const RELICS := {
 	7: ["...wyy.....", "....yhyy...", ".ww.yhhhy..", "..wyyhhha..", "...whhhha..", "...whhhhaa.", "..hhhaahhh.", "..aaahhhhh.", "..yyyyyyyy.", "..aaaaaaaa.", "..........."],
 	9: [".......h...", "..w....wh..", "..ww...h...", "..whw..hhh.", "..whhw...h.", "..whhhw..h.", "..whhhwa...", "..whhwa....", "..whwa.....", "..wwa......", "..wa......."],
 	10: ["....www....", "..wwhhhww..", "wwhhhyhhhww", "whhayyyahhw", "whahhyhhahw", "whahhyhhahw", ".whahyhahw.", ".awhahhhwa.", "..awhhhwa..", "...awhwa...", "....awa...."],
+	"cup": ["..yyyyyyy..", "yywyyyyyayy", "y.wyyyyya.y", "y.wyyyyya.y", ".yywyyyaay.", "...yyyyy...", "....yay....", "....yay....", "...aaaaa...", "..aaaaaaa.."],
 	"dash": [".....w.....", "....www....", "...wwhww...", "..wwhhhww..", ".wwhhhhhaa.", "....hhh....", "....hha....", "...........", "....hhh....", "....aaa....", "..........."],
 	"skip": ["..w........", "..awwwhh...", "..awwhhhhh.", "..awhhhhhh.", "..ahhhhhhh.", "..ahhhh.aa.", "..a........", "..a........", "..a........", ".aaa.......", "..........."],
 	"gold": ["...yyyyy...", "..ywwyyya..", ".ywyyyyyya.", ".ywyyayyya.", ".yyyyayyya.", ".yyyyayyya.", ".yyyyayyya.", ".yyyyyyyaa.", "..yyyyyaa..", "...aaaaa...", "..........."],

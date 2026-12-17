@@ -591,6 +591,32 @@ func death_art() -> void:
 
 # Dash trail, kill pops and landing. Kept below live targets, warnings and pickups.
 
+## Outer colour and core colour of one piece of a trail look. The plain look follows the augments and the combo.
+func trail_ink(style: int, j: int, col: String) -> Array:
+	match style:
+		1: return ["#7df0c2", WHITE]
+		2: return ["#ffb3d9" if posmod(j, 6) < 3 else "#a9dcff", WHITE]
+		3: return ["#ff7a3c", "#ffe08a"]
+		4: return ["#ffd15c", CREAM]
+		5: return [Color.from_hsv(fposmod(j * .05 - ui_time * .6, 1), .5, 1), WHITE]
+	return [col, CREAM]
+
+
+## One piece of trail along +x, d long and w thick on each side.
+func trail_piece(style: int, index: int, d: float, w: float, t: float, col: String) -> void:
+	var ink := trail_ink(style, index, col)
+	pen.rect(-.5, -w, d + 1, w * 2, ink[0])
+	pen.rect(-.5, -w * .37, d + 1, w * .74, ink[1])
+	for side in [-1, 1]:
+		pen.rect(0, side * w, d + .5, 2, "#94432e" if side == 1 else WHITE)
+		if index % 4 == 0:
+			var y: float = side * (w + 7 + 14 * (1 - t))
+			if style == 4:
+				star(-4, y, 5 + 2 * t, index, GOLD, "#7a4a1c")
+			else:
+				pen.poly([-14, y, 0, y - 3 * t, 7, y, 0, y + 3 * t], GOLD)
+
+
 func rush_art(col: String) -> void:
 	if drag:
 		return
@@ -606,13 +632,7 @@ func rush_art(col: String) -> void:
 		pen.translate(a.x, a.y)
 		pen.rotate(atan2(b.y - a.y, b.x - a.x))
 		pen.alpha = t * .84
-		pen.rect(-.5, -w, d + 1, w * 2, col)
-		pen.rect(-.5, -w * .37, d + 1, w * .74, CREAM)
-		for side in [-1, 1]:
-			pen.rect(0, side * w, d + .5, 2, "#94432e" if side == 1 else WHITE)
-			if a.index % 4 == 0:
-				var y: float = side * (w + 7 + 14 * (1 - t))
-				pen.poly([-14, y, 0, y - 3 * t, 7, y, 0, y + 3 * t], GOLD)
+		trail_piece(trail_style, a.index, d, w, t, col)
 		pen.restore()
 	if dash and trail.size() > 3:
 		for echo in [[8, .13], [4, .29]]:

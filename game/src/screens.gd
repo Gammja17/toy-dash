@@ -28,6 +28,9 @@ var board_from := "home"
 var name_box: CanvasLayer
 ## 0 shows all-time runs, a day number shows that day's challenge runs.
 var board_day := 0
+## 0 characters, 1 trail looks.
+var shop_tab := 0
+var trail_buying := -1
 
 
 # Pieces
@@ -145,6 +148,7 @@ func home_ui() -> void:
 	pen.text(CAST[hero][3], 210, 598, 16, CREAM)
 	pill(30, 640, 360, 78, "탐험 시작", go_ready)
 	daily_today()
+	_feat_switch()
 	pill(30, 732, 110, 56, "캐릭터", open_shop, false)
 	pill(150, 732, 120, 56, "오늘의 도전", open_daily, not daily_paid)
 	pill(280, 732, 110, 56, "랭킹", open_board, false)
@@ -154,6 +158,67 @@ func home_ui() -> void:
 func go_home() -> void:
 	buttons = []
 	mode = "home"
+
+
+## The trophy beside the sound switches. It lights up while a prize waits.
+func _feat_switch() -> void:
+	var ready := feats_ready() > 0
+	var held := down(254, 16, 46, 46)
+	pen.box(254, 16, 46, 46, 14, ICE if ready else "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
+	pen.save()
+	pen.translate(277, 39)
+	pen.scale(.66, .66)
+	icon("cup", 0, 0, GOLD)
+	pen.restore()
+	pen.restore()
+	button(254, 16, 46, 46, open_feats)
+
+
+func open_feats() -> void:
+	sample("bookFlip1", .15)
+	buttons = []
+	mode = "feats"
+
+
+func _feat_row(f: Array, y: float) -> void:
+	var have := feat_value(f[2])
+	var done: bool = have >= f[3]
+	var paid := feats_paid.has(f[0])
+	var ready: bool = done and not paid
+	var held := down(19, y, 382, 44)
+	pen.box(19, y, 382, 44, 13, ("#a4ebd266" if held else "#a4ebd238") if ready else "#0d1f2399", ICE if ready else "#ffffff22", 2 if ready else 1)
+	if paid:
+		pen.alpha = .55
+	pen.save()
+	pen.translate(43, y + 22)
+	pen.scale(.5, .5)
+	icon("cup", 0, 0, GOLD)
+	pen.restore()
+	fit(f[1], 66, y + 15, 16, 190, WHITE)
+	var part := clampf(float(have) / f[3], 0, 1)
+	pen.box(66, y + 29, 150, 5, 2.5, "#35544b")
+	pen.box(66, y + 29, 150 * part, 5, 2.5, ICE if done else GOLD)
+	pen.text("%d/%d" % [mini(have, f[3]), f[3]], 224, y + 31, 12, "#b9cfc6", "left")
+	if paid:
+		pen.text("받음", 385, y + 22, 16, ICE, "right")
+	elif ready:
+		pen.text("받기  %d G" % f[4], 385, y + 22, 17, GOLD, "right")
+	else:
+		pen.text("%d G" % f[4], 385, y + 22, 16, "#d0e3d8", "right")
+	pen.alpha = 1
+	pen.restore()
+	if ready:
+		button(19, y, 382, 44, feat_claim.bind(f[0]))
+
+
+func feats_ui() -> void:
+	menu_back(true)
+	pen.text("업적", 210, 54, 36, WHITE)
+	coin_text(18, 39)
+	pen.text("받은 보상 %d / %d" % [feats_paid.size(), FEATS.size()], 210, 88, 15, CREAM)
+	for i in FEATS.size():
+		_feat_row(FEATS[i], 108 + i * 49)
+	pill(110, 732, 200, 56, "돌아가기", go_home, false)
 
 
 func open_daily() -> void:
@@ -361,6 +426,7 @@ func open_shop() -> void:
 	sample("bookFlip1", .15)
 	shop_from = mode
 	buying = -1
+	trail_buying = -1
 	toast = ""
 	mode = "shop"
 
@@ -390,6 +456,7 @@ func select(i: int, confirm := false) -> void:
 		sample("handleCoins", .16)
 		bank -= price
 		owned.append(i)
+		feats_check(true)
 	hero = i
 	save()
 	buying = -1
@@ -408,7 +475,11 @@ func shop_ui() -> void:
 	curtain()
 	pen.text("탐험대 상점", 26, 83, 34, WHITE, "left")
 	pen.text("보유 골드   %d G" % bank, 27, 132, 18, GOLD, "left")
-	chest(367, 122)
+	_board_tab(236, "캐릭터", shop_tab == 0, _shop_show.bind(0), 117, 80)
+	_board_tab(322, "꼬리", shop_tab == 1, _shop_show.bind(1), 117, 80)
+	if shop_tab == 1:
+		_trail_shop()
+		return
 	for i in CAST.size():
 		@warning_ignore("integer_division")
 		var y := 168.0 + i / 2 * 112
@@ -448,6 +519,86 @@ func shop_ui() -> void:
 	if ui_time < confirm_at:
 		buttons.pop_back()
 		pen.box(181, 527, 189, 60, 10, "#70453244")
+
+
+func _shop_show(tab: int) -> void:
+	shop_tab = tab
+	buying = -1
+	trail_buying = -1
+	toast = ""
+	sample("click_001", .1)
+
+
+## A straight piece of trail for the shop, drawn the way the dash draws it.
+func trail_sample(style: int, x: float, y: float, length: float, w: float) -> void:
+	var pieces := ceili(length / 12)
+	for j in pieces:
+		var t := 1 - .55 * j / pieces
+		pen.save()
+		pen.translate(x + length - (j + 1) * 12, y)
+		pen.alpha = .3 + .7 * t
+		trail_piece(style, j + int(ui_time * 10), 12, w * sqrt(t), t, ICE)
+		pen.restore()
+
+
+func pick_trail(i: int) -> void:
+	var title: String = TRAILS[i][0]
+	var price: int = TRAILS[i][1]
+	if trails_owned.has(i):
+		trail_style = i
+		trail_buying = -1
+		save()
+		toast = title + " 꼬리 선택 완료"
+		chime([659, 880], .061, .034)
+		return
+	if bank < price:
+		trail_buying = -1
+		toast = "%s 꼬리까지 %d G 남았어요" % [title, price - bank]
+		sample("error_001", .105, 1.08)
+		return
+	if trail_buying != i:
+		trail_buying = i
+		toast = "한 번 더 누르면 %d G로 구매해요" % price
+		sample("bookFlip1", .11, 1.3)
+		return
+	bank -= price
+	trails_owned.append(i)
+	trail_style = i
+	trail_buying = -1
+	save()
+	toast = title + " 꼬리 구매 완료"
+	sample("handleCoins", .16)
+	chime([523, 659, 784, 1046], .061, .034)
+
+
+func _trail_shop() -> void:
+	for i in TRAILS.size():
+		@warning_ignore("integer_division")
+		var y := 168.0 + i / 2 * 112
+		var x := 17.0 + i % 2 * 197
+		var on := i == trail_style
+		var have := trails_owned.has(i)
+		var held := down(x, y, 189, 103)
+		pen.box(x, y, 189, 103, 14, "#3d6759" if held else "#315b49" if on else "#1c3933", ICE if on else GOLD if trail_buying == i else null, 2)
+		pen.save()
+		pen.clip(x + 6, y + 6, 177, 91)
+		trail_sample(i, x + 14, y + 66, 158, 9)
+		pen.restore()
+		fit(TRAILS[i][0], x + 16, y + 26, 19, 90, WHITE)
+		var state := "선택 중" if on else "선택" if have else "구매" if trail_buying == i else "%d G" % TRAILS[i][1]
+		pen.text(state, x + 173, y + 26, 16, ICE if have else GOLD, "right")
+		pen.restore()
+		button(x, y, 189, 103, pick_trail.bind(i))
+	var show := trail_buying if trail_buying >= 0 else trail_style
+	pen.box(17, 512, 386, 96, 14, "#1c3933")
+	pen.save()
+	pen.clip(23, 518, 374, 84)
+	trail_sample(show, 40, 560, 250, 15)
+	hero_art(318, 560, hero_size(), false)
+	pen.restore()
+	pen.text(toast if toast else "돌진 꼬리 모양만 바뀌어요", 210, 637, 15, GOLD)
+	not_stored(661, 13)
+	pill(49, 690, 322, 60, "돌아가기", close_shop)
 
 
 ## Up to two decimals, without trailing zeros.
@@ -582,12 +733,12 @@ func _board_show(day: int) -> void:
 	sample("click_001", .1)
 
 
-func _board_tab(x: float, label: String, on: bool, go: Callable) -> void:
-	var held := down(x, 78, 130, 30)
-	pen.box(x, 78, 130, 30, 10, ICE if on else "#41675b" if held else "#0d1f2399")
-	pen.text(label, x + 65, 93, 15, "#10302a" if on else WHITE)
+func _board_tab(x: float, label: String, on: bool, go: Callable, y := 78.0, w := 130.0) -> void:
+	var held := down(x, y, w, 30)
+	pen.box(x, y, w, 30, 10, ICE if on else "#41675b" if held else "#0d1f2399")
+	pen.text(label, x + w / 2, y + 15, 15, "#10302a" if on else WHITE)
 	pen.restore()
-	button(x, 78, 130, 30, go)
+	button(x, y, w, 30, go)
 
 
 func board_ui() -> void:

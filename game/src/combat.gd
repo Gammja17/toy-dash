@@ -176,6 +176,7 @@ func next_wave() -> void:
 			summon()
 	_daily_goal()
 	save()
+	feats_check()
 
 
 ## Reaching the goal wave of today's challenge pays once a day.
@@ -184,6 +185,7 @@ func _daily_goal() -> void:
 	if today.is_empty() or room < today.goal or daily_paid or daily_day != today.day:
 		return
 	daily_paid = true
+	daily_wins += 1
 	bank += DAILY_PRIZE
 	earned += DAILY_PRIZE
 	note("오늘의 도전 성공  +%d G" % DAILY_PRIZE)
@@ -366,6 +368,7 @@ func chain(e: Foe) -> void:
 		burst += 1
 	combo = {"n": n, "left": WINDOW_TIME, "multi": burst if dash else 0}
 	record = maxi(n, record)
+	best_combo = maxi(best_combo, n)
 	var o := Pop.new(e.x, e.y)
 	o.n = n
 	o.col = "#ff93ad" if n >= 5 else "#ffbc52" if n >= 3 else "#fff1a7"
@@ -781,6 +784,10 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	chain(e)
 	drop(e)
 	kills += 1
+	life_kills += 1
+	if e.type == 4:
+		life_bosses += 1
+	feats_check()
 	add_score(100 * room)
 	pay(10 if e.type == 4 else 2 if e.type == 3 else 1)
 	if power() == 1 and kills % 20 == 0:
