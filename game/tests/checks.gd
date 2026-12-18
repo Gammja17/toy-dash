@@ -51,6 +51,7 @@ func clear() -> void:
 
 
 func _ready() -> void:
+	_hitch()
 	clear()
 	var g := fresh()
 	expect("first launch starts empty", g.bank == 0 and g.owned == [0] and g.hero == 0 and g.sound and g.music)
@@ -3536,3 +3537,118 @@ func _hints() -> void:
 	var m: Dictionary = load("res://src/online.gd").merge({"hints": {"seen": ["boon"], "shop": ["h1"]}}, {"hints": {"seen": ["star", "boon"], "work": ["coin1"]}, "bank": 3}, true, false)
 	expect("a merge keeps hints seen on either side", m.hints.seen.size() == 2 and m.hints.seen.has("boon") and m.hints.seen.has("star") and m.hints.shop == ["h1"] and m.hints.work == ["coin1"])
 	clear()
+
+
+## Pictures read ahead: with threads a sheet is read beside the game and put in place a few frames later; without
+## them (the web) it is read whole on a quiet frame. Distance field glyphs are made one a frame. Runs first, while the
+## big sheets are not in memory yet.
+func _hitch() -> void:
+	clear()
+	var g := _hero_at(0)
+	var free_sheets := []
+	for id: String in g.BIG_FOES + g.MOBS.values():
+		if not g.mob_sheets.has(id) and not free_sheets.has(id) and not ResourceLoader.has_cached("res://art/foes/%s.webp" % id):
+			free_sheets.append(id)
+	expect("there are sheets not in memory to read (%d)" % free_sheets.size(), free_sheets.size() >= 5)
+	if free_sheets.size() < 5:
+		drop(g)
+		return
+	g.warm_queued = true
+	g.foes.clear()
+	g.corpses.clear()
+	# With threads, on a pick screen.
+	var id: String = free_sheets[0]
+	g.load_threads = true
+	g.mode = "pick"
+	g.warm_mode = "pick"
+	g.reveal = g.ui_time
+	expect("a sheet not in memory is read by its job", g._warm_paths("mob:" + id) == ["res://art/foes/%s.webp" % id])
+	g.warm_list.assign(["mob:" + id, "foes/" + id])
+	g.warm_step()
+	expect("with threads the frame that asks for a sheet goes on without it", g.warm_job == "mob:" + id and not g.mob_sheets.has(id) and g.warming("mob:" + id))
+	for i in 600:
+		if g.mob_sheets.has(id):
+			break
+		OS.delay_msec(5)
+		g.warm_step()
+	expect("and puts it in place once it is read", g.mob_sheets.has(id) and g.warm_job == "" and g.warm_list == ["foes/" + id])
+	for i in 600:
+		if g.toons.has("foes/" + id):
+			break
+		OS.delay_msec(5)
+		g.warm_step()
+	expect("its light comes the same way", g.toons.has("foes/" + id) and g.warm_list.is_empty() and g._warm_held.is_empty())
+	# A read still going when the run ends is let go of.
+	id = free_sheets[1]
+	g.warm_list.assign(["mob:" + id])
+	g.warm_step()
+	g.mode = "home"
+	g.fight_sheets = true
+	g.warm_step()
+	g.warm_step()
+	expect("a read cut off by the lobby is marked to be let go", g.warm_job == "-" or not g.mob_sheets.has(id))
+	for i in 600:
+		if g.warm_job == "":
+			break
+		OS.delay_msec(5)
+		g.warm_step()
+	expect("and is not kept", not g.mob_sheets.has(id) and g._warm_held.is_empty())
+	# Without threads, in the rest: not while aiming or dashing, unless the rest is nearly over.
+	g.load_threads = false
+	g.warm_queued = true
+	g.warm_list.clear()
+	g.mode = "rest"
+	g.warm_mode = "rest"
+	g.room = 3
+	g.rest = 1.0
+	g.drag = Core.Drag.new()
+	id = free_sheets[2]
+	g.warm_list.assign(["mob:" + id, "foes/" + id])
+	g.warm_step()
+	expect("without threads nothing is read while the player aims in the rest", not g.mob_sheets.has(id) and g.warm_list[0] == "mob:" + id)
+	g.drag = null
+	g.dash = Core.Dash.new()
+	g.warm_step()
+	expect("or while the hero dashes", not g.mob_sheets.has(id) and g.warm_list[0] == "mob:" + id)
+	g.dash = null
+	g.warm_step()
+	expect("but on the next quiet frame", g.mob_sheets.has(id) and g.warm_list == ["foes/" + id])
+	id = free_sheets[3]
+	g.drag = Core.Drag.new()
+	g.rest = .3
+	g.warm_list.assign(["mob:" + id])
+	g.warm_step()
+	expect("aiming holds it even near the end of the rest (the rest waits for the aim too)", not g.mob_sheets.has(id))
+	g.drag = null
+	g.dash = Core.Dash.new()
+	g.warm_step()
+	expect("near the end of the rest a dash no longer holds it, so the wave does not read it", g.mob_sheets.has(id))
+	g.dash = null
+	# Without threads, on a pick screen: once its cards are in.
+	id = free_sheets[4]
+	g.mode = "pick"
+	g.warm_mode = "pick"
+	g.reveal = g.ui_time
+	g.warm_list.assign(["mob:" + id])
+	g.warm_step()
+	expect("not while the pick cards come in", not g.mob_sheets.has(id))
+	g.reveal = g.ui_time - 1
+	g.warm_step()
+	expect("but after", g.mob_sheets.has(id))
+	# Glyphs: one a frame, each once, the pick, chest, merchant, revive and pause titles too.
+	g.warm_queued = false
+	g.warm_list.clear()
+	g.mode = "home"
+	g.warm_mode = "home"
+	g.fight_sheets = false
+	g.warm_step()
+	var glyphs: Array = g.warm_list.filter(func(job: String) -> bool: return job.begins_with("glyphs:"))
+	var letters := {}
+	for part: String in g.BIG_GLYPHS:
+		for c in part:
+			letters[c] = true
+	expect("every big glyph is its own job, once", glyphs.size() == letters.size() and glyphs.all(func(job: String) -> bool: return job.length() == 8))
+	var titles := ["강화 선택", "보물 하나 고르기", "보물 상자 하나 열기", "떠돌이 상인", "다시 일어날까요?", "잠시 멈춤", "탐험 종료", "이번 판 보너스", "점"]
+	expect("the fight's big titles are warmed", titles.all(func(t: String) -> bool:
+		return Array(t.replace(" ", "").split("")).all(func(c: String) -> bool: return letters.has(c))))
+	drop(g)

@@ -5,6 +5,8 @@ extends "res://tests/replay.gd"
 ## godot --path . --rendering-driver opengl3 --rendering-method gl_compatibility --disable-vsync res://tests/soak.tscn -- [last wave]
 
 const LAST := 32
+## The lobby lasts this many frames, at least until its warm list is read.
+const LOBBY_FRAMES := 600
 const BOOKS := ["mob_sheets", "vfx_sheets", "extra_sheets", "tg_sheets", "prop_sheets", "toy_sheets", "toy_faces", "arenas",
 	"toons", "rail_sheets", "edge_looks", "kit_parts", "cap_icons", "reveal_tex"]
 
@@ -30,7 +32,15 @@ var _top_n := 0
 var _top_dump := ""
 ## sharp=2.6 on the command line draws text as sharp as a phone of that many screen pixels per game pixel.
 var _sharp := 0.0
+var _lobby_done := 0
 var _msdf := 0
+## Frame gaps by what the frame showed: [frames, over 20 ms, over 33 ms, worst, worst where].
+var _gaps := {}
+var _prev_at := "lobby"
+var _seen_glyphs := {}
+var _read_totals := {"play": 0, "rest": 0}
+var _read_frames := {}
+var _heavy_frames := {}
 
 
 func _ready() -> void:
@@ -45,6 +55,67 @@ func _ready() -> void:
 	for book: String in BOOKS:
 		if book in self:
 			_keys[book] = (get(book) as Dictionary).keys()
+	# nothreads: read every picture on the main thread, as the single threaded web build does.
+	if args.has("nothreads") and "load_threads" in self:
+		set("load_threads", false)
+	print("SOAK threads feature %s, load_threads %s" % [OS.has_feature("threads"), get("load_threads")])
+
+
+## Counts a frame gap against what the frame before showed.
+func _gap(bucket: String, gap: float, where: String) -> void:
+	var row: Array = _gaps.get(bucket, [0, 0, 0, 0.0, ""])
+	row[0] += 1
+	if gap > 20:
+		row[1] += 1
+	if gap > 33:
+		row[2] += 1
+	if gap > row[3]:
+		row[3] = gap
+		row[4] = where
+	_gaps[bucket] = row
+
+
+func _gap_report() -> String:
+	var out := "GAPS (ms between frames, by what the frame before showed)"
+	var all := [0, 0, 0, 0.0, ""]
+	for bucket: String in ["lobby", "play", "rest", "pick", "other"]:
+		if not _gaps.has(bucket):
+			continue
+		var row: Array = _gaps[bucket]
+		out += "\n   %-6s frames %6d  >20ms %3d  >33ms %3d  worst %.1f (%s)" % [bucket, row[0], row[1], row[2], row[3], row[4]]
+		if bucket != "lobby":
+			for i in 3:
+				all[i] += row[i]
+			if row[3] > all[3]:
+				all[3] = row[3]
+				all[4] = bucket + " " + row[4]
+	out += "\n   run    frames %6d  >20ms %3d  >33ms %3d  worst %.1f (%s)" % all
+	out += "\n   reads during play %d, during rest/pick %d" % [_read_totals.play, _read_totals.rest]
+	out += "\n   frames that read, by what the player did: %s; of them over 20 ms work: %s" % [_read_frames, _heavy_frames]
+	return out
+
+
+## The characters of distance field glyphs made since the last call.
+func _new_glyph_chars() -> String:
+	var out := ""
+	var f := pen.get("big") as FontFile
+	if not f:
+		return out
+	var faces: Array = [f] + Array(f.fallbacks)
+	for fi in faces.size():
+		var file := faces[fi] as FontFile
+		if not file:
+			continue
+		for c in file.get_cache_count():
+			for size: Vector2i in file.get_size_cache_list(c):
+				for g: int in file.get_glyph_list(c, size):
+					var key := "%d/%d/%d/%d" % [fi, c, size.x, g]
+					if _seen_glyphs.has(key):
+						continue
+					_seen_glyphs[key] = true
+					var ch := file.get_char_from_glyph_index(size.x, g)
+					out += char(ch) if ch > 0 else "#%d" % g
+	return out
 
 
 func _place() -> void:
@@ -86,6 +157,7 @@ func _process(_delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	var gap := (t0 - _t) / 1000.0 if _t else 0.0
 	_t = t0
+	_parts = {}
 	_n += 1
 	var was_mode := mode
 	if not _began:
@@ -94,7 +166,13 @@ func _process(_delta: float) -> void:
 		frame(.016)
 		warm_step()
 		_new_reads()
-		if _n > 30 and warm_queued and warm_list.is_empty():
+		if _n > 2:
+			_gap("lobby", gap, "")
+		if _lobby_done == 0 and warm_queued and warm_list.is_empty() and not get("warm_job"):
+			_lobby_done = _n
+		# Every run leaves the lobby on the same frame, so the bot (which keys on frame numbers) plays the same run.
+		if _lobby_done and _n >= LOBBY_FRAMES:
+			print("SOAK lobby list read by frame %d" % _lobby_done)
 			print(_dump("lobby"))
 			print("SOAK lobby  tex %.1f MB  objects %d  resources %d  frames %d" % [_mb(), Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT), _n])
 			_began = true
@@ -102,6 +180,7 @@ func _process(_delta: float) -> void:
 			start({})
 			_wave = room
 			_new_reads()
+			_new_glyph_chars()
 		return
 	if hp > 0:
 		hp = cap
@@ -110,16 +189,29 @@ func _process(_delta: float) -> void:
 	frame(.016)
 	warm_step()
 	var work := (Time.get_ticks_usec() - t0) / 1000.0
+	# What the test itself does from here on (reads, dumps, prints) is left out of the next gap.
+	var t1 := Time.get_ticks_usec()
 	var reads := _new_reads()
 	var made := _msdf_glyphs() - _msdf
 	if made > 0:
 		_msdf += made
-		print("   MSDF wave %d %s +%d glyphs (%d), frame work %.1f ms" % [room, was_mode if was_mode == mode else was_mode + ">" + mode, made, _msdf, (Time.get_ticks_usec() - t0) / 1000.0])
+		print("   MSDF wave %d %s +%d glyphs (%d) %s, frame work %.1f ms" % [room, was_mode if was_mode == mode else was_mode + ">" + mode, made, _msdf, _new_glyph_chars(), (Time.get_ticks_usec() - t0) / 1000.0])
 	var at := was_mode if was_mode == mode else was_mode + ">" + mode
+	# The gap that ends here is the last frame's work and drawing.
+	_gap(_prev_at if _prev_at in ["play", "rest", "pick"] else "other", gap, "wave %d %s" % [room, _prev_at])
+	if gap > 25:
+		print("   GAP wave %d %s %.1f ms (frame before)" % [room, _prev_at, gap])
+	_prev_at = at
 	if reads.size():
 		(_play_loads if at == "play" else _rest_loads).append_array(reads.map(func(r: String) -> String: return "%s[%s %.0fms]" % [r, at, work]))
+		_read_totals["play" if at == "play" else "rest"] += reads.size()
+		# Frames that read a picture, by what the player was doing in them.
+		var doing := "aiming" if drag else "dashing" if dash else "cards coming in" if mode == "pick" and ui_time - reveal < .45 else "idle"
+		_read_frames[doing] = _read_frames.get(doing, 0) + 1
+		if work > 20:
+			_heavy_frames[doing] = _heavy_frames.get(doing, 0) + 1
 	if work > 25 and _n > 5:
-		print("   HITCH wave %d %s %.1f ms %s" % [room, at, work, " ".join(reads)])
+		print("   HITCH wave %d %s %.1f ms %s %s" % [room, at, work, _parts_text(), " ".join(reads)])
 	if _mb() > _top + 1 and _n - _top_n > 200:
 		_top = _mb()
 		_top_n = _n
@@ -152,13 +244,16 @@ func _process(_delta: float) -> void:
 		print("SOAK done wave %d mode %s frames %d" % [room, mode, _n])
 		for r: String in _rows:
 			print(r)
+		print(_gap_report())
 		print(_top_dump)
 		# Back to the lobby: the run's pictures go and the lobby's come back.
 		_home_at = _n
+		t1 = Time.get_ticks_usec()
 		go_home()
 	if _home_at and _n == _home_at + 240:
 		print(_dump("lobby after the run"))
 		get_tree().quit()
+	_t += Time.get_ticks_usec() - t1
 
 
 func _report() -> void:
@@ -277,3 +372,48 @@ func _art_paths(dir: String) -> Array:
 	for sub in DirAccess.get_directories_at(dir):
 		out += _art_paths(dir.path_join(sub))
 	return out
+
+
+## Time this frame spent in the game's own steps, to name what a long frame did.
+var _parts := {}
+
+
+func _part(key: String, t: int) -> void:
+	_parts[key] = _parts.get(key, 0) + Time.get_ticks_usec() - t
+
+
+func update(dt: float) -> void:
+	var t := Time.get_ticks_usec()
+	super(dt)
+	_part("update", t)
+
+
+func paint() -> void:
+	var t := Time.get_ticks_usec()
+	super()
+	_part("paint", t)
+
+
+func step_sound(dt: float) -> void:
+	var t := Time.get_ticks_usec()
+	super(dt)
+	_part("sound", t)
+
+
+func flush_tone() -> void:
+	var t := Time.get_ticks_usec()
+	super()
+	_part("tone", t)
+
+
+func warm_step() -> void:
+	var t := Time.get_ticks_usec()
+	super()
+	_part("warm", t)
+
+
+func _parts_text() -> String:
+	var out := []
+	for key: String in _parts:
+		out.append("%s %.1f" % [key, _parts[key] / 1000.0])
+	return "[" + ", ".join(out) + "]"

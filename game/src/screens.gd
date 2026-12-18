@@ -2973,7 +2973,7 @@ func wave_banner() -> void:
 			unit(who_art, 0, -74, 129)
 		elif Engine.get_process_frames() - warm_frame > 2:
 			unit(who_art, 0, -74, 129)
-		elif not warm_list.has("mob:" + sheet):
+		elif not warming("mob:" + sheet) and not warming("foes/" + sheet):
 			warm_list.push_front("foes/" + sheet)
 			warm_list.push_front("mob:" + sheet)
 	pen.text(("BOSS" if major else "MINI BOSS") if danger else FIELDS[index_for(wave)], 0, -12, 23, "#ffb277" if danger else ICE)

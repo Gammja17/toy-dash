@@ -244,6 +244,17 @@ func big_sheets(n: int) -> Array:
 var warm_list: Array[String] = []
 ## The engine frame warm_step last ran in. A test that steps the game by hand never runs it.
 var warm_frame := -9
+## Where there are threads (the PC build) a waiting picture is read on another thread and put in place when ready, so
+## no frame stalls on it. The web build has none: there a picture is read whole in one frame, so that frame is one
+## the player is not aiming or dashing in (main.gd _warm_wait).
+var load_threads := OS.has_feature("threads")
+## The entry of warm_list being read on another thread ("-" once a return to the lobby no longer wants it).
+var warm_job := ""
+
+
+## Whether a warm_list entry is waiting or being read.
+func warming(job: String) -> bool:
+	return warm_job == job or warm_list.has(job)
 
 
 ## The rest before wave n reads its bosses and every enemy it can bring (the special ones come from all waves so far,

@@ -108,6 +108,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _exit_tree() -> void:
 	WorkerThreadPool.wait_for_task_completion(_warming)
+	_warm_ready(true)
 	pen.free_items()
 
 
@@ -187,12 +188,15 @@ const FIGHT_MODES := ["play", "rest", "pick", "dying", "revive", "pause", "lost"
 ## Reads one waiting picture while nothing is fighting. On the web this waits for more.pck.
 ## In the rest it first lets go of what the fight is done with (art.gd release_for), and back in the lobby of the run's.
 ## Text the fight and its pick screens draw big. A new distance field glyph takes about 2 ms on a PC.
-const BIG_GLYPHS := ["01234", "56789", "COMB", "WAVE", "연타킬", "강화선택", "보물하나", "고르기"]
+## On a phone the level up, chest, merchant, revive, boon and pause titles are big too (over 25 px at sharp 2.6).
+const BIG_GLYPHS := ["01234", "56789", "COMB", "WAVE", "연타킬", "강화선택", "보물하나", "고르기", "상자열", "떠돌이인",
+	"다시일어날까요?", "잠멈춤", "탐험종료", "번판보너스", "점", " ,"]
 
 
 func warm_step() -> void:
 	warm_frame = Engine.get_process_frames()
-	if not more_ready or mode in ["play", "dying"]:
+	# With threads a picture is read beside the fight, so a read begun in the rest may finish in the next wave.
+	if not more_ready or mode in ["play", "dying"] and not (load_threads and (warm_job or warm_list.size())):
 		warm_mode = mode
 		return
 	if mode != warm_mode:
@@ -204,6 +208,9 @@ func warm_step() -> void:
 		release_fight()
 		warm_queued = false
 		warm_list.clear()
+		# A read still under way is for the run: it is let go of once it is done.
+		if warm_job:
+			warm_job = "-"
 	if not warm_queued:
 		warm_queued = true
 		# Only what the first waves show. Later enemies come in the rest before the wave that brings them (warm_big),
@@ -231,11 +238,23 @@ func warm_step() -> void:
 		var rail: String = RAIL_SHEETS[index_for(1)]
 		warm_list += ["rail:" + rail, "props/rail_%s#ink" % rail, "props/rail_" + rail]
 		# What the fight writes big (combo, hit count, wave banner, pick titles) comes from distance fields made here.
+		# One glyph a frame: a new one costs about 2 ms on a PC and several times that on a phone.
 		for part: String in BIG_GLYPHS:
-			warm_list.append("glyphs:" + part)
-	if warm_list.is_empty():
+			for letter in part:
+				if not warm_list.has("glyphs:" + letter):
+					warm_list.append("glyphs:" + letter)
+	if warm_job:
+		if not _warm_ready():
+			return
+	elif warm_list.is_empty():
 		return
-	var job: String = warm_list.pop_front()
+	var job: String = warm_job if warm_job else warm_list.pop_front()
+	if not warm_job and _warm_wait(job):
+		return
+	warm_job = ""
+	if job == "-":
+		_warm_held.clear()
+		return
 	var id := job.get_slice(":", 1)
 	match job.get_slice(":", 0):
 		"mob":
@@ -267,6 +286,104 @@ func warm_step() -> void:
 			pen.big.get_string_size(id, HORIZONTAL_ALIGNMENT_LEFT, -1, 48)
 		_:
 			toon_look(job)
+	_warm_held.clear()
+
+
+## Paths being read on another thread for warm_job, and the pictures read, held until the job puts them in place.
+var _warm_reading: Array[String] = []
+var _warm_held: Array[Resource] = []
+
+
+## The picture files a warm_list entry reads that are not in memory yet.
+func _warm_paths(job: String) -> Array[String]:
+	var id := job.get_slice(":", 1)
+	var out: Array[String] = []
+	match job.get_slice(":", 0):
+		"mob":
+			if not mob_sheets.has(id):
+				out.append("res://art/foes/%s.webp" % id)
+		"prop":
+			if not prop_sheets.has(id):
+				out.append("res://art/props/%s.webp" % id)
+		"vfx":
+			if not vfx_sheets.has(id):
+				out += ["res://art/vfx/toy/%s.webp" % id, "res://art/vfx/toy/%s_light.webp" % id]
+		"extra":
+			if not extra_sheets.has(id):
+				out.append("res://art/vfx/extra/%s.webp" % id)
+		"arena":
+			if not arenas.has(int(id)):
+				for ext in [".webp", ".png"]:
+					if ResourceLoader.exists("res://art/arenas/" + MAPS[int(id)] + ext):
+						out.append("res://art/arenas/" + MAPS[int(id)] + ext)
+						break
+		"rail":
+			if not rail_sheets.has(id):
+				out.append("res://art/props/rail_%s.webp" % id)
+		"toy":
+			if not toy_sheets.has(id):
+				out.append("res://art/toys/%s.webp" % id)
+		"cards":
+			if card_frames == null:
+				out += ["res://art/ui/cards/frames.webp", "res://art/ui/cards/icons.webp"]
+		"tg":
+			if not tg_sheets.has(id):
+				out.append("res://art/vfx/telegraph/%s.webp" % id)
+		"glyphs":
+			pass
+		_:
+			if not toons.has(job):
+				out.append("res://art/%s_light.webp" % job.get_slice("#", 0))
+	return out.filter(func(path: String) -> bool: return ResourceLoader.exists(path) and not ResourceLoader.has_cached(path))
+
+
+## Holds job back when it would read a picture now: with threads its pictures start reading and it is done once they
+## are in (_warm_ready). Without threads it goes back to the front of the list until a quiet frame.
+func _warm_wait(job: String) -> bool:
+	var paths := _warm_paths(job)
+	if paths.is_empty():
+		# In a fight only reads go on (with threads). Anything else waits for the rest, as it always did.
+		if mode in ["play", "dying"]:
+			warm_list.push_front(job)
+			return true
+		return false
+	if not load_threads:
+		if _warm_quiet():
+			return false
+		warm_list.push_front(job)
+		return true
+	for path in paths:
+		ResourceLoader.load_threaded_request(path)
+	warm_job = job
+	_warm_reading = paths
+	return true
+
+
+## Whether warm_job's pictures are all read. Then they are held for it. all waits for them (leaving the game).
+func _warm_ready(all := false) -> bool:
+	for path in _warm_reading:
+		if not all and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+	for path in _warm_reading:
+		var got := ResourceLoader.load_threaded_get(path)
+		if got:
+			_warm_held.append(got)
+	_warm_reading = []
+	return true
+
+
+## A frame in which a picture read whole is felt least (no threads): on a pick screen, once its cards are in; in the
+## rest, never while the player aims (the rest's clock waits then too), and not while the hero dashes until the rest
+## left is about what the list needs, so the wave never reads one itself.
+func _warm_quiet() -> bool:
+	if mode == "pick":
+		return ui_time - reveal > .45
+	if mode != "rest":
+		return true
+	if drag:
+		return false
+	# The job at hand has left the list already.
+	return not dash or rest < .3 + (warm_list.size() + 1) * .03
 
 
 func frame(dt: float) -> void:
