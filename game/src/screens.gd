@@ -2571,7 +2571,7 @@ func _aug_stats(k: int) -> Array:
 		1: return [["범위", str(62 + 18 * l) if l else "", str(80 + 18 * l)], ["피해", str((l + 1) / 2) if l else "", str((l + 2) / 2)]]
 		2: return [["공격 폭", str(26 + 8 * l), str(34 + 8 * l)]]
 		3: return [["유도탄", "%d발" % l if l else "", "%d발" % (l + 1)], ["돌진당 최대", "%d발" % (2 * l) if l else "", "%d발" % (2 * l + 2)]]
-		5: return [["피해", "+%d" % l, "+%d" % (l + 1)], ["거리", pct.call(1 - .1 * l), pct.call(.9 - .1 * l)]]
+		5: return [["피해", "+%d" % l, "+%d" % (l + 1)], ["거리", pct.call(1 - STRIKE_REACH * l), pct.call(1 - STRIKE_REACH * (l + 1))]]
 		7: return [["돌진", "%d회" % slots_now(l), "%d회" % slots_now(l + 1)], ["한 칸 충전", "%.2f초" % delay_now(l), "%.2f초" % delay_now(l + 1)]].filter(func(s: Array) -> bool: return s[1] != s[2])
 		8: return [["분신 피해", "", "1"]]
 		9: return [["반사탄 피해", str(1 + l) if l else "", str(2 + l)]]

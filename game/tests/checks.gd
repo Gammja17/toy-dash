@@ -693,6 +693,7 @@ func _ready() -> void:
 	_twist_result()
 	_qa()
 	_hints()
+	_balance_pass()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -1726,7 +1727,7 @@ func _mastery() -> void:
 	var g := fresh()
 	expect("an old save starts every hero at level 1 with no boost", g.mastery == [0, 0, 0, 0, 0, 0, 0, 0] and g.mastery_level() == 1 and g.skill_boost() == 0)
 	expect("so every skill keeps its plain numbers", g.stomp_r() == g.STOMP_R and g.trunk_r() == g.TRUNK_R and g.trunk_hit() == g.TRUNK_HIT and g.volley() == g.VOLLEY
-		and g.pile_blocks() == g.PILE_BLOCKS and g.pile_stay() == g.PILE_STAY and g.bear_every() == 20 and g.zap_reach() == 170.0 and g.zap_count() == 2
+		and g.pile_blocks() == g.PILE_BLOCKS and g.pile_stay() == g.PILE_STAY and g.bear_every() == g.BEAR_EVERY and g.zap_reach() == 170.0 and g.zap_count() == g.ZAP_COUNT
 		and g.refill_hit(4) and not g.refill_hit(8) and not g.refill_hit(3) and g.bank_bonus() == 0)
 	var lv := [0, 59, 60, 149, 150, 449, 450, 2249, 2250, 99999].map(func(n: int) -> int: return Core.mastery_level_of(n))
 	expect("levels 1 to 10 at growing thresholds", lv == [1, 1, 2, 2, 3, 4, 5, 9, 10, 10])
@@ -1883,20 +1884,20 @@ func _mastery() -> void:
 	g.hero_hit(hit)
 	expect("but reaches it at level 5", far.h == 2)
 	g.mastery[3] = 2250
-	expect("and jumps to 3 at 10", g.zap_count() == 3)
+	expect("and jumps to 4 at 10", g.zap_count() == 4)
 	drop(g)
 	g = _hero_at(1)
 	g.mastery[1] = 450
 	var bear5: int = g.bear_every()
 	g.mastery[1] = 2250
-	expect("the bear's heart comes every 18 kills at 5, 16 at 10", bear5 == 18 and g.bear_every() == 16)
+	expect("the bear's heart comes every 27 kills at 5, 24 at 10", bear5 == 27 and g.bear_every() == 24)
 	drop(g)
 	g = _hero_at(2)
 	g.mastery[2] = 450
 	var plane5: Array = range(1, 10).filter(func(i: int) -> bool: return g.refill_hit(i))
 	g.mastery[2] = 2250
 	var plane10: Array = range(1, 10).filter(func(i: int) -> bool: return g.refill_hit(i))
-	expect("the plane's dash comes back on hit 4 and 8 at 5, 3 and 6 at 10", plane5 == [4, 8] and plane10 == [3, 6])
+	expect("the plane's dash comes back on hit 3 at 5, 3 and 6 at 10", plane5 == [3] and plane10 == [3, 6])
 	g.charges = 0
 	g.dash = Core.Dash.new()
 	g.dash.contacts = 3
@@ -2573,7 +2574,7 @@ func _relics() -> void:
 	var cap0: int = g.cap
 	g.hp = cap0
 	_give(g, g.RELIC_GLASS)
-	expect("유리 몸 costs two hearts and adds one damage", g.cap == cap0 - 2 and g.hp == g.cap and g.direct_damage(e, s) == plain + 1)
+	expect("유리 몸 costs one heart and adds one damage", g.cap == cap0 - 1 and g.hp == g.cap and g.direct_damage(e, s) == plain + 1)
 	g.relics = [g.RELIC_FULL]
 	g.hp = g.cap
 	var full: int = g.direct_damage(e, s)
@@ -2608,7 +2609,7 @@ func _relics() -> void:
 	g = _at(6)
 	var slots0: int = g.slots()
 	_give(g, g.RELIC_BEAT)
-	expect("박자 돌진 takes one dash", g.slots() == slots0 - 1)
+	expect("박자 돌진 leaves a two-dash hero both dashes", slots0 == 2 and g.slots() == slots0)
 	var left := []
 	for n in 4:
 		g.charges = g.slots()
@@ -2694,12 +2695,13 @@ func _relics() -> void:
 	var hearts := []
 	for on in [false, true]:
 		g.relics = [g.RELIC_CLEAN] if on else []
-		g.items.clear()
-		var big: Core.Foe = _foe(g, 210, 300, 1)
-		big.mini = true
-		g.drop(big)
-		hearts.append(g.items.filter(func(o: Core.Item) -> bool: return o.value > 0).size())
-	expect("and the big ones drop no heart", hearts == [1, 0])
+		for lead in [false, true]:
+			g.items.clear()
+			var big: Core.Foe = _foe(g, 210, 300, 1, 4 if lead else 1)
+			big.mini = not lead
+			g.drop(big)
+			hearts.append(g.items.filter(func(o: Core.Item) -> bool: return o.value > 0).size())
+	expect("and the boss drops no heart, while a mini boss still does", hearts == [1, 1, 1, 0])
 	drop(g)
 	# 왕관 사냥.
 	var crowned := []
@@ -3290,8 +3292,8 @@ func _qa() -> void:
 	g.back = "play"
 	g.choices = [g.RELIC + g.RELIC_GLASS]
 	g.take(g.RELIC + g.RELIC_GLASS)
-	g.levels[18] = 1
-	g.cap = maxi(2, g.cap - 1)
+	g.levels[18] = 2
+	g.cap = maxi(2, g.cap - 2)
 	g.hp = 0
 	g.mode = "revive"
 	g.bank = 999
@@ -3652,3 +3654,89 @@ func _hitch() -> void:
 	expect("the fight's big titles are warmed", titles.all(func(t: String) -> bool:
 		return Array(t.replace(" ", "").split("")).all(func(c: String) -> bool: return letters.has(c))))
 	drop(g)
+
+
+## Balance pass (night-balance): every number the bot probe moved, pinned to what the cards and lines say.
+## The older _balance() above holds the wave curve; this one is the hero, card and relic tuning.
+func _balance_pass() -> void:
+	clear()
+	# 박자 돌진 never leaves fewer than two dashes. A three-dash hero still gives one up.
+	var kept := []
+	for who in [0, 3]:
+		var h := _hero_at(who)
+		var before: int = h.slots()
+		_give(h, h.RELIC_BEAT)
+		kept.append([before, h.slots()])
+		h.levels[7] = 1
+		kept.append(h.slots())
+		drop(h)
+	expect("박자 돌진 leaves a two-dash hero two and takes one from a three-dash hero", kept == [[2, 2], 2, [3, 2], 3])
+	var g := fresh()
+	expect("its card names the floor", g.RELIC_INFO[g.RELIC_BEAT][2] == "돌진 -1회, 최소 %d회" % g.RELIC_BEAT_FLOOR)
+	expect("유리 몸's card names the one heart it takes", g.RELIC_INFO[g.RELIC_GLASS][2] == "최대 하트 -%d칸" % g.RELIC_GLASS_HEARTS and g.RELIC_GLASS_HEARTS == 1)
+	# Levels cost the same up to 20, then one XP more each.
+	var needs := []
+	for r in [0, 5, 10, 20, 21, 30]:
+		g.rank = r
+		needs.append(g.need())
+	expect("levels cost the same up to level 20, then one XP more each", needs == [4, 14, 24, 24, 25, 34])
+	drop(g)
+	# The bear: a heart every 30 kills, and its line says so.
+	g = _hero_at(1)
+	expect("the bear's heart comes every 30 kills, as its line says", g.bear_every() == 30 and g.CAST[1][3].contains("%d명" % g.bear_every()))
+	g.kills = 29
+	var dropped: Array = []
+	for n in 2:
+		g.items.clear()
+		var e := _foe(g, 210, 300, 1)
+		g.harm(e, 5, g.p, true)
+		dropped.append(g.items.filter(func(o: Core.Item) -> bool: return o.value == 1).size())
+	expect("the 30th kill drops the heart and the 31st does not", g.kills == 31 and dropped[0] == 1 and dropped[1] == 0)
+	drop(g)
+	# The golem's lightning jumps to three foes.
+	g = _hero_at(3)
+	var hit := _foe(g, 210, 300, 3)
+	var near := []
+	for i in 4:
+		near.append(_foe(g, 150 + i * 40, 380, 3))
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g.hero_hit(hit)
+	var struck := near.filter(func(e: Core.Foe) -> bool: return e.h < 3).size()
+	expect("the golem's lightning jumps to 3 foes, as its line says", struck == 3 and g.CAST[3][3].contains("%d명" % g.zap_count()))
+	g.mastery[3] = g.MASTERY_NEED[-1]
+	expect("and to 4 at mastery 10", g.zap_count() == 4 and g.MASTERY_SKILL[3][1].contains("4명"))
+	drop(g)
+	# The plane's mastery 5 now pays on the 3rd hit.
+	g = _hero_at(2)
+	g.mastery[2] = g.MASTERY_NEED[4]
+	var five: Array = range(1, 10).filter(func(i: int) -> bool: return g.refill_hit(i))
+	expect("a plane at mastery 5 gets its dash back on the 3rd hit", five == [3] and g.MASTERY_SKILL[2][0].begins_with("3번"))
+	drop(g)
+	# The dump truck charges a little quicker (was 1.45). The elephant stays at 1.25: 1.3 and 1.35 did not move it in the probe.
+	g = _hero_at(7)
+	var truck: float = g.delay()
+	drop(g)
+	g = _hero_at(5)
+	expect("the dump truck charges in 1.35 s and the elephant still in 1.25 s", is_equal_approx(truck, 1.35) and is_equal_approx(g.delay(), 1.25))
+	drop(g)
+	# 질풍 trims the charge less, and its card shows the real next value.
+	g = _hero_at(0)
+	var gale := true
+	var want := [1.45, 1.45, 1.45 * .95, 1.45 * .95, 1.45 * .95 * .95]
+	for l in 5:
+		g.levels[7] = l
+		gale = gale and is_equal_approx(g.delay(), want[l])
+	expect("질풍 trims the charge by 5% every second level", gale)
+	g.levels[7] = 1
+	var card: Array = g._aug_stats(7)
+	expect("and its card shows the charge the next level gives", card.any(func(s: Array) -> bool: return s[1] == "1.45초" and s[2] == "%.2f초" % (1.45 * .95)))
+	# 강타 costs 5% reach a level.
+	g.levels[7] = 0
+	g.levels[5] = 2
+	var far: float = g.reach()
+	g.levels[5] = 0
+	var strike: Array = g._aug_stats(5)
+	expect("강타 costs 5% reach a level and its card says so", is_equal_approx(far, g.BASE_REACH * .9) and strike[1][1] == "100%" and strike[1][2] == "95%")
+	drop(g)
+	clear()

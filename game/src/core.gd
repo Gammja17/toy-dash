@@ -22,7 +22,7 @@ const BASE_REACH := 900.0
 const SKIP_RANK := 4
 ## Dash trail looks: name, price. Only the picture changes.
 const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150], ["비눗방울", 170], ["스프링클", 200], ["하트", 220], ["나뭇잎", 240]]
-const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
+const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.35]
 const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 
 ## Levels each augment can reach. 4 and 6 are retired and stay at 0 so saved numbers keep their meaning.
@@ -34,6 +34,10 @@ const AUGMENTS := ["도탄", "별의 폭발", "거대화", "별똥별", "", "강
 const FIRE_GAP := .8
 ## Chain lightning reaches this far from one enemy to the next.
 const ARC_REACH := 160.0
+## 질풍: charge time by this for every second level (was .85, the one card every run took first).
+const GALE_CHARGE := .95
+## 강타: dash reach lost per level (was .1, which cost more sweeps than the damage won).
+const STRIKE_REACH := .05
 ## Fireworks: radius by level.
 const POP_R := [0.0, 70.0, 88.0]
 ## Greed: gold and score on top, by level. Each level costs one heart of the bar.
@@ -50,13 +54,17 @@ const REAP_KILLS := [0, 5, 4]
 ## Price 0 past the duck means capsule only (src/capsule.gd HEROES): a new way to play, not more power.
 const CAST := [
 	["오리", "duck", 0, "벽에 튕길 때마다 다음 타격 +1 피해", 2],
-	["곰돌이", "bear", 60, "적 20명마다 하트를 떨어뜨려요", 1],
+	["곰돌이", "bear", 60, "적 30명마다 하트를 떨어뜨려요", 1],
 	["비행기", "plane", 0, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
-	["블록 골렘", "robot", 0, "첫 타격 번개가 곁의 적 2명에게 1 피해", 3],
+	["블록 골렘", "robot", 0, "첫 타격 번개가 곁의 적 3명에게 1 피해", 3],
 	["공룡", "dino", 0, "적을 맞히고 착지하면 쿵! 곁의 적 1 피해, 밀쳐요", 4],
 	["코끼리", "elephant", 60, "하트 6칸, 맞으면 충격파로 곁의 적 1 피해", 5],
 	["병정", "soldier", 0, "적을 못 맞힌 돌진이 끝나면 유도탄 1발", 6],
 	["덤프트럭", "truck", 100, "착지하면 탄환 3발 막는 블록, 코인 +25%", 7]]
+## The bear drops a heart every this many kills. It was 20, which kept the bear alive through almost any run.
+const BEAR_EVERY := 30
+## How many foes the golem's first-hit lightning jumps to. 2 left the golem behind the other heroes.
+const ZAP_COUNT := 3
 ## The dinosaur's stomp: reach, how far it throws foes back and how much later they attack.
 const STOMP_R := 60.0
 const STOMP_PUSH := 44.0
@@ -582,9 +590,9 @@ const MASTERY_DIA := [0, 0, 0, 0, 5, 0, 0, 0, 10, 0, 0]
 const MASTERY_UP := [5, 10]
 ## What the boosts at level 5 and 10 do, by hero (CAST order). The numbers live in the skill functions below.
 const MASTERY_SKILL := [["벽에 튕기면 타격 +1 피해 더", "벽에 튕기면 타격 +2 피해 더"],
-	["적 18명마다 하트", "적 16명마다 하트"],
-	["8번 맞히면 돌진 +1 더", "3번, 6번 맞히면 돌진 +1"],
-	["번개 범위 +15%", "번개가 적 3명에게"],
+	["적 27명마다 하트", "적 24명마다 하트"],
+	["3번 맞히면 돌진 +1", "3번, 6번 맞히면 돌진 +1"],
+	["번개 범위 +15%", "번개가 적 4명에게"],
 	["쿵 범위 +15%", "쿵 범위 +30%"],
 	["충격파 범위 +15%", "충격파 피해 +1"],
 	["유도탄 2발", "유도탄 3발"],
@@ -815,8 +823,10 @@ func power() -> int:
 	return CAST[hero][4]
 
 
+## 박자 돌진 takes one dash, but never below RELIC_BEAT_FLOOR: a two-dash hero keeps both.
 func slots_at(lv: int, who: int) -> int:
-	return BASE_SLOTS[who] + mini(2, ceili(lv / 2.0)) + (1 if run_kit.get("dash", false) else 0) - (1 if relic(RELIC_BEAT) else 0)
+	var n: int = BASE_SLOTS[who] + mini(2, ceili(lv / 2.0)) + (1 if run_kit.get("dash", false) else 0)
+	return maxi(mini(n, RELIC_BEAT_FLOOR), n - 1) if relic(RELIC_BEAT) else n
 
 
 func slots() -> int:
@@ -829,7 +839,7 @@ func slots_now(lv: int) -> int:
 
 
 func delay_at(lv: int, who: int) -> float:
-	return BASE_COOLDOWN[who] * pow(.85, mini(4, lv) / 2) * (RELIC_SLOW if relic(RELIC_HEART) else 1.0)
+	return BASE_COOLDOWN[who] * pow(GALE_CHARGE, mini(4, lv) / 2) * (RELIC_SLOW if relic(RELIC_HEART) else 1.0)
 
 
 func delay() -> float:
@@ -894,9 +904,9 @@ func pile_stay() -> float:
 	return PILE_STAY + (2.0 if skill_boost() > 1 else 0.0)
 
 
-## The bear drops a heart every this many kills.
+## The bear drops a heart every this many kills: BEAR_EVERY, 3 fewer at mastery 5 and 6 fewer at 10.
 func bear_every() -> int:
-	return 20 - 2 * skill_boost()
+	return BEAR_EVERY - 3 * skill_boost()
 
 
 ## The golem's first-hit lightning: reach and how many it jumps to.
@@ -905,13 +915,14 @@ func zap_reach() -> float:
 
 
 func zap_count() -> int:
-	return 2 + (1 if skill_boost() > 1 else 0)
+	return ZAP_COUNT + (1 if skill_boost() > 1 else 0)
 
 
-## Whether the plane's hit number n in one dash earns a dash back: the 4th, then the 8th too, then the 3rd and 6th.
+## Whether the plane's hit number n in one dash earns a dash back: the 4th, then the 3rd, then the 3rd and 6th.
+## Mastery 5 gave the 8th too, which almost never comes, so it was a level with no gain.
 func refill_hit(n: int) -> bool:
-	var every := 3 if skill_boost() > 1 else 4
-	return n == every or (skill_boost() > 0 and n == 2 * every)
+	var every := 3 if skill_boost() > 0 else 4
+	return n == every or (skill_boost() > 1 and n == 2 * every)
 
 
 ## Extra damage on the duck's hit after a wall.
@@ -1019,10 +1030,14 @@ func area() -> float:
 
 
 func reach() -> float:
-	return BASE_REACH * (1 - .1 * levels[5])
+	return BASE_REACH * (1 - STRIKE_REACH * levels[5])
+
+## XP for the next level. Past level NEED_SLOW each level costs one more, so a long run no longer ends holding every card.
+const NEED_SLOW := 20
+
 
 func need() -> int:
-	return mini(24, 4 + rank * 2)
+	return mini(24, 4 + rank * 2) + maxi(0, rank - NEED_SLOW)
 
 
 func dash_radius() -> float:
@@ -1192,11 +1207,11 @@ const RELIC_INFO := [
 	["반사 일격", "벽 반사 뒤 첫 타격 피해 2배", "바로 친 타격 피해 -1", 0],
 	["큰 심장", "최대 하트 +1칸, 1칸 회복", "충전 시간 +25%", 20],
 	["위기 수확", "하트가 빠져 있으면 경험치 2배", "", 43],
-	["박자 돌진", "4번째 돌진마다 1칸 돌려받아요", "돌진 -1회", 13],
+	["박자 돌진", "4번째 돌진마다 1칸 돌려받아요", "돌진 -1회, 최소 2회", 13],
 	["별 자석", "완벽한 돌진 뒤 경험치 모두 흡수", "줍는 범위 절반", 21],
 	["탄환 사냥", "돌진으로 지나친 탄환마다 +1 코인", "", 61],
 	["출발 방패", "웨이브가 시작되면 3초 무적", "", 58],
-	["유리 몸", "돌진 피해 +1", "최대 하트 -2칸", 4],
+	["유리 몸", "돌진 피해 +1", "최대 하트 -1칸", 4],
 	["회피 충전", "아슬아슬 피하면 돌진 1칸 충전", "", 8],
 	["가득한 힘", "하트가 가득하면 돌진 피해 +1", "", 60],
 	["무사 회복", "무사 통과하면 하트 1칸 회복", "보스 하트 없음", 38],
@@ -1214,9 +1229,12 @@ const RELIC_FULL := 9
 const RELIC_CLEAN := 10
 const RELIC_CROWN := 11
 const RELIC_BEAT_EVERY := 4
+const RELIC_BEAT_FLOOR := 2
 const RELIC_SLOW := 1.25
 const RELIC_GUARD_TIME := 3.0
 const RELIC_CROWN_GOLD := 5
+## Hearts 유리 몸 takes. Two cost more than the damage gave back in every probe.
+const RELIC_GLASS_HEARTS := 1
 ## Relics held in this run, in the order they were taken. Not saved: a new run starts with none.
 var relics: Array = []
 var relic_due := false

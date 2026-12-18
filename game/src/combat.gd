@@ -725,7 +725,8 @@ func _item(e: Pt, value: int, at: Pt) -> void:
 func drop(e: Foe) -> void:
 	var roll: float = rnd.call()
 	var value := 2 if leads(e) else 1 if e.mini else 0 if roll < .03 else -1
-	if value > 0 and relic(RELIC_CLEAN):
+	# 무사 회복 takes the boss's hearts only, as its card says. Mini bosses keep theirs.
+	if value > 1 and relic(RELIC_CLEAN):
 		value = -1
 	if value >= 0:
 		_item(e, value, keep(Pt.new(e.x + (-26 if e.x > 210 else 26), e.y), ITEM_PAD))
@@ -1141,7 +1142,7 @@ func take_relic(i: int) -> void:
 		hp = mini(cap, hp + 1)
 		hp_time = 2
 	elif i == RELIC_GLASS:
-		cap = maxi(2, cap - 2)
+		cap = maxi(2, cap - RELIC_GLASS_HEARTS)
 		hp = mini(hp, cap)
 		hp_time = 2
 	elif i == RELIC_BEAT:
