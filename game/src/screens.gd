@@ -223,6 +223,7 @@ func home_ui() -> void:
 	daily_today()
 	_feat_switch()
 	_capsule_switch()
+	_workshop_switch()
 	if attend():
 		attend_at = ui_time
 		chime([784, 1046], .05, .03)
@@ -567,6 +568,9 @@ func begin_run() -> void:
 		hp = cap
 	online.log_event("run_start", {"hero": hero, "mode": "skip" if kit.get("skip", false) else "normal"})
 	save()
+	# A first-ever run goes straight in; after that every run opens on three start boons.
+	if plays > 1:
+		offer_boons()
 
 
 func _gear_card(x: float, y: float, w: float, on: bool, go: Callable, h := 84.0) -> void:
@@ -846,6 +850,138 @@ func profile_ui() -> void:
 	not_stored(806)
 
 
+# Workshop: account-wide talents bought with coins (TALENTS in core.gd)
+
+## When the last level was bought and which row, for the double-tap guard and a short flash.
+var talent_at := -9.0
+var talent_last := -1
+var workshop_note := ""
+var workshop_bad := false
+const TALENT_GUARD := .35
+
+
+func open_workshop() -> void:
+	sample("bookFlip1", .15)
+	buttons = []
+	workshop_note = ""
+	talent_last = -1
+	mode = "workshop"
+
+
+## The next level's price, or 0 once a talent is full.
+func talent_price(i: int) -> int:
+	var prices: Array = TALENTS[i][3]
+	return prices[talents[i]] if talents[i] < prices.size() else 0
+
+
+## Whether some talent can be bought right now, for the dot on the home button.
+func talent_ready() -> bool:
+	for i in TALENTS.size():
+		var price := talent_price(i)
+		if price and bank >= price:
+			return true
+	return false
+
+
+## One tap buys the next level. Another tap right after is ignored, so a double tap pays once.
+func buy_talent(i: int) -> void:
+	var price := talent_price(i)
+	if not price or ui_time - talent_at < TALENT_GUARD:
+		return
+	if bank < price:
+		workshop_note = "%d 코인 부족해요" % (price - bank)
+		workshop_bad = true
+		sample("error_001", .105, 1.08)
+		return
+	talent_at = ui_time
+	talent_last = i
+	bank -= price
+	talents[i] += 1
+	save()
+	workshop_note = "%s %d단계" % [TALENTS[i][1], talents[i]]
+	workshop_bad = false
+	online.log_event("shop_buy", {"item": "talent", "id": TALENTS[i][0], "price": price})
+	sample("handleCoins", .16)
+	chime([523, 659, 784, 1046] if talents[i] == TALENTS[i][3].size() else [659, 880], .061, .034)
+
+
+func talent_line(i: int, lv: int) -> String:
+	return TALENTS[i][2] % (TALENT_STEP[i] * lv)
+
+
+## Each talent's picture, from art the game already has.
+func talent_icon(i: int, x: float, y: float) -> void:
+	match TALENTS[i][0]:
+		"xp":
+			vfx("gem", x, y + 4, ui_time, 0, 1.7)
+			return
+		"reach":
+			prop("magnet", int(ui_time * 8) % 8, x, y + 21, 1.25)
+			return
+	pen.save()
+	pen.translate(x, y)
+	pen.scale(.72, .72)
+	icon({"heart": "heart", "charge": 13, "coin": "gold", "reroll": "retry"}[TALENTS[i][0]], 0, 0, CREAM)
+	pen.restore()
+
+
+func _talent_row(i: int, y: float) -> void:
+	var lv: int = talents[i]
+	var top: int = TALENTS[i][3].size()
+	var full := lv >= top
+	var price := talent_price(i)
+	var can := not full and bank >= price
+	var held := down(19, y, 382, 84)
+	panel_box(19, y, 382, 84, 16, "#ffffff30" if held else "#0d1f23a6", ICE if full else "#ffffff22", 2.0 if full else 1.0)
+	var lit := ui_time - talent_at
+	if talent_last == i and lit < .5:
+		pen.box(19, y, 382, 84, 16, ICE + "%02x" % int(90 * (1 - lit / .5)))
+	talent_icon(i, 56, y + 42)
+	pen.text(TALENTS[i][1], 94, y + 26, 20, WHITE, "left")
+	var px := 94 + pen.measure(TALENTS[i][1], 20) + 14
+	for k in top:
+		pen.disc(px + k * 15, y + 27, 5, GOLD if k < lv else "#35544b")
+	var line := talent_line(i, lv) if full else ("%s   다음 %s" % [talent_line(i, lv), talent_line(i, lv + 1).split(" ")[-1]] if lv else "다음 " + talent_line(i, 1))
+	fit(line, 94, y + 58, 15, 196, "#d0e3d8")
+	if full:
+		pen.text("최대", 366, y + 42, 18, ICE, "center")
+	else:
+		pen.box(306, y + 22, 82, 40, 12, "#ffcb70" if can else "#294940")
+		fit("%d 코인" % price, 347, y + 42, 17, 72, "#26221c" if can else GEAR_RED, "center")
+	pen.restore()
+	if not full:
+		button(19, y, 382, 84, buy_talent.bind(i))
+
+
+func workshop_ui() -> void:
+	menu_back(true)
+	back_button(go_home)
+	coin_text(74, 39)
+	pen.text("공방", 210, 104, 36, WHITE)
+	pen.text("한 번 사면 모든 판에 계속 적용돼요", 210, 142, 16, CREAM)
+	for i in TALENTS.size():
+		_talent_row(i, 170 + i * 94)
+	fit(workshop_note, 210, 752, 17, 380, GEAR_RED if workshop_bad else GOLD, "center")
+	not_stored(806)
+
+
+## The workshop button under the capsule. A dot shows while a level can be bought.
+func _workshop_switch() -> void:
+	var held := down(16, 422, 66, 92)
+	panel_box(16, 422, 66, 92, 16, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
+	pen.save()
+	pen.translate(49, 456)
+	pen.scale(.72, .72)
+	icon(5, 0, 0, CREAM)
+	pen.restore()
+	pen.text("공방", 49, 498, 16, WHITE)
+	if talent_ready():
+		pen.disc(74, 428, 7, "#ff6b5e")
+		pen.ring(74, 428, 7, "#0b2420", 2)
+	pen.restore()
+	button(16, 422, 66, 92, open_workshop)
+
+
 # Character shop
 
 func open_shop() -> void:
@@ -934,8 +1070,12 @@ func shop_ui() -> void:
 			pen.text("선택 중" if on else "선택" if have else "%d 코인" % CAST[i][2], x + 88, y + 86, 16, ICE if have else GOLD, "left")
 		pen.restore()
 		button(x, y, 189, 103, select.bind(i), "hero", i)
-	pen.text(toast if toast else CAST[hero][3], 210, 637, 15, GOLD)
-	not_stored(661, 13)
+	# The chosen hero's skill stays on screen under the cards, with its real numbers.
+	pen.text(toast, 210, 628, 15, GOLD)
+	pen.box(17, 646, 386, 62, 14, "#1c3933")
+	fit(CAST[hero][0], 33, 666, 15, 200, ICE)
+	fit(CAST[hero][3], 33, 690, 16, 354, WHITE)
+	not_stored(728, 13)
 	if buying < 0:
 		return
 	buttons = []
@@ -2206,6 +2346,90 @@ func _aug_stats(k: int) -> Array:
 	return []
 
 
+## A rare card's values: two levels on.
+func _rare_stats(k: int) -> Array:
+	levels[k] += 1
+	var two := _aug_stats(k)
+	levels[k] -= 1
+	var one := _aug_stats(k)
+	for i in mini(one.size(), two.size()):
+		two[i][1] = one[i][1]
+	return two
+
+
+## Evolution values, from the same numbers the fight uses.
+func _evo_stats(i: int) -> Array:
+	match i:
+		0: return [["범위", "", str(roundi((62 + 18 * levels[1]) * NOVA_AREA))], ["피해", "", str((levels[1] + 1) / 2 + NOVA_DAMAGE)]]
+		1: return [["반사", "", "%d발" % (ceili(levels[3] / 2.0) * 2)], ["최대", "", "%d발" % (4 * levels[3])]]
+		2: return [["불길", "", "%.1f초" % BLAZE_LIFE], ["피해", "", "2"]]
+		3: return [["번개", "", "%d번" % levels[15]], ["피해", "", str(base_damage())]]
+		4: return [["연쇄", "", "%d번" % POP_CHAIN], ["피해", "", str(pop_damage())]]
+		5: return [["콤보", "", "%d마다" % EVO_COMBO_STEP], ["최대 피해", "", "+%d" % (2 * levels[20] + 2)]]
+	return []
+
+
+## A tag on a card's top edge: 희귀 or 진화.
+func _card_tag(t: String, x: float, y: float, ink: String) -> void:
+	var w := pen.measure(t, 14) + 24
+	pen.box(x + CARD_W / 2 - w / 2, y - 11, w, 24, 12, ink, "#3a2a1a", 1.5)
+	pen.text(t, x + CARD_W / 2, y + 1, 14, "#2a1d10")
+
+
+## An evolution card: the gold frame, the maxed augment's icon with its partner's small beside it.
+func _evo_card(i: int, x: float, y: float, held: bool) -> void:
+	var e: Array = EVOLVE[i]
+	var ink: String = TIERS[4]
+	if held:
+		pen.box(x - 3, y - 3, CARD_W + 6, CARD_H + 6, 14, ink + "38", ink + "d0", 2)
+	pen.part(card_frames, Rect2(344, 452, 344, 452), x, y, CARD_W, CARD_H)
+	var k: int = e[0]
+	var m: int = e[1]
+	@warning_ignore("integer_division")
+	pen.part(card_icons, Rect2(k % 8 * 192, k / 8 * 192, 192, 192), x + 30, y + 20, 96, 96)
+	@warning_ignore("integer_division")
+	pen.part(card_icons, Rect2(m % 8 * 192, m / 8 * 192, 192, 192), x + 104, y + 62, 48, 48)
+	fit(e[2], x + 86, y + 131, 20, 140, WHITE, "center")
+	var lines := _two_lines(EVO_LINES[i], 14)
+	fit(lines[0], x + 86, y + 154, 14, 148, CARD_TEXT, "center")
+	fit(lines[1], x + 86, y + 172, 14, 148, CARD_TEXT, "center")
+	_card_values(_evo_stats(i), x + 86, y + 201, 120, ink)
+	_card_tag("진화", x, y, ink)
+
+
+## Start boons on the chest panels. The augment boon shows the augment's own icon.
+func _boon_ui(t: float) -> void:
+	pen.text("출발 전 하나 고르기", 210, 222, 17, GOLD)
+	pen.text("이번 판 보너스", 210, 256, 30, WHITE)
+	for i in choices.size():
+		var k: int = choices[i]
+		var y := 294.0 + i * 116
+		var u := clampf((t - i * .055) / .24, 0, 1)
+		var held := down(34, y, 352, 106)
+		var ink: String = "#ff8079" if k == BOON_HEART else GOLD if k == BOON_GOLD else "#c39bff" if k == BOON_RARE else ICE
+		pen.save()
+		pen.alpha = u
+		pen.translate(0, pow(1 - u, 3) * 26)
+		panel_box(34, y, 352, 106, 18, "#0d1f2399")
+		pen.box(34, y, 352, 106, 18, ink + ("66" if held else "3d"), ink + "b0", 1.5)
+		if k == BOON_AUG and boon_aug >= 0:
+			if card_icons == null:
+				card_icons = load("res://art/ui/cards/icons.webp")
+			@warning_ignore("integer_division")
+			pen.part(card_icons, Rect2(boon_aug % 8 * 192, boon_aug / 8 * 192, 192, 192), 43, y + 21, 64, 64)
+		else:
+			pen.save()
+			pen.translate(75, y + 54)
+			pen.scale(1.25, 1.25)
+			icon("heart" if k == BOON_HEART else "gold" if k == BOON_GOLD else "retry" if k == BOON_REROLL else "score" if k == BOON_XP else "chest", 0, 0, ink)
+			pen.restore()
+		pen.text(boon_title(k), 116, y + 36, 22, ink, "left")
+		fit(boon_line(k), 116, y + 70, 16, 252, "#eef5f0")
+		pen.restore()
+		if u > .7:
+			button(34, y, 352, 106, _pick.bind(k, 75.0, y + 50), "card", i)
+
+
 ## A card's colour, for old and new augments alike.
 func aug_ink(k: int) -> String:
 	return ELEMENT[k] if k < ELEMENT.size() else NEW_INK[k - ELEMENT.size()]
@@ -2289,7 +2513,9 @@ func _aug_card(k: int, x: float, y: float, held: bool) -> void:
 		card_frames = load("res://art/ui/cards/frames.webp")
 		card_icons = load("res://art/ui/cards/icons.webp")
 	var pair := pair_of(k) if not levels[k] else -1
-	var step: int = 4 if levels[k] and levels[k] == LIMIT[k] - 1 else levels[k]
+	var rare := rares.has(k)
+	var to: int = levels[k] + (2 if rare else 1)
+	var step: int = 4 if levels[k] and to == LIMIT[k] else mini(3, levels[k] + (1 if rare else 0))
 	var cell := 5 if pair >= 0 else step
 	var ink: String = "#ffa3bd" if pair >= 0 else TIERS[step]
 	if held:
@@ -2298,20 +2524,25 @@ func _aug_card(k: int, x: float, y: float, held: bool) -> void:
 	pen.part(card_frames, Rect2(cell % 3 * 344, cell / 3 * 452, 344, 452), x, y, CARD_W, CARD_H)
 	@warning_ignore("integer_division")
 	pen.part(card_icons, Rect2(k % 8 * 192, k / 8 * 192, 192, 192), x + 38, y + 20, 96, 96)
-	var grade: String = AUGMENTS[pair] + " 궁합" if pair >= 0 else "Lv.%d → %d" % [levels[k], levels[k] + 1] if levels[k] else "신규"
+	var grade: String = AUGMENTS[pair] + " 궁합" if pair >= 0 else "Lv.%d → %d" % [levels[k], to] if levels[k] else "신규 Lv.2" if rare else "신규"
 	var room := minf(pen.measure(grade, 12), 82)
 	fit(grade, x + 152, y + 132, 12, 82, GOLD if pair >= 0 else ink, "right")
 	fit(AUGMENTS[k], x + 20, y + 131, 20, 118 - room, WHITE)
 	var lines := _two_lines(AUG_LINES[k], 14)
 	fit(lines[0], x + 86, y + 154, 14, 148, CARD_TEXT, "center")
 	fit(lines[1], x + 86, y + 172, 14, 148, CARD_TEXT, "center")
-	_card_values(_aug_stats(k), x + 86, y + 201, 120, ink)
+	_card_values(_rare_stats(k) if rare else _aug_stats(k), x + 86, y + 201, 120, ink)
+	if rare:
+		_card_tag("희귀  +2", x, y, "#c39bff")
 
 
 ## The battlefield stays on screen, frozen and dimmed, under three augment cards.
 func pick_ui() -> void:
 	var t := ui_time - reveal
 	pen.rect(0, 0, W, H, Color(6 / 255.0, 17 / 255.0, 20 / 255.0, .72 * clampf(t / .16, 0, 1)))
+	if choices.size() and BOONS.has(choices[0]):
+		_boon_ui(t)
+		return
 	if choices.size() and choices[0] < 0:
 		_chest_ui(t)
 		return
@@ -2324,7 +2555,13 @@ func pick_ui() -> void:
 		var held := down(at.x, at.y, CARD_W, CARD_H)
 		pen.alpha = u
 		pen.translate(0, pow(1 - u, 3) * 26)
-		_aug_card(k, at.x, at.y, held)
+		if k >= EVO:
+			if card_frames == null:
+				card_frames = load("res://art/ui/cards/frames.webp")
+				card_icons = load("res://art/ui/cards/icons.webp")
+			_evo_card(k - EVO, at.x, at.y, held)
+		else:
+			_aug_card(k, at.x, at.y, held)
 		pen.restore()
 		if u > .7:
 			button(at.x, at.y, CARD_W, CARD_H, _pick.bind(k, at.x + 86, at.y + 68), "card", i)

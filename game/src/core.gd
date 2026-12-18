@@ -45,18 +45,32 @@ const COMBO_STEP := 5
 const REAP_KILLS := [0, 5, 4]
 
 ## name, sprite, price in coins, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning,
-## 4 landing stomp, 5 six hearts, 6 a homing shot off the first wall, 7 more coins.
+## 4 landing stomp that shoves, 5 six hearts and a shockwave when hit, 6 a homing volley after a dash that missed,
+## 7 more coins and a block pile on landing that stops shots. The line is what the shop shows, with the real numbers.
 ## Price 0 past the duck means capsule only (src/capsule.gd HEROES): a new way to play, not more power.
 const CAST := [
-	["오리", "duck", 0, "벽에 튕길수록 다음 타격이 강해져요", 2],
+	["오리", "duck", 0, "벽에 튕길 때마다 다음 타격 +1 피해", 2],
 	["곰돌이", "bear", 60, "적 20명마다 하트를 떨어뜨려요", 1],
 	["비행기", "plane", 0, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
-	["블록 골렘", "robot", 0, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
-	["공룡", "dino", 0, "적을 맞히고 착지하면 쿵! 곁의 적도 다쳐요", 4],
-	["코끼리", "elephant", 60, "하트 6칸으로 시작해요", 5],
-	["병정", "soldier", 0, "처음 벽에 튕길 때 유도탄을 쏴요", 6],
-	["덤프트럭", "truck", 100, "코인을 25% 더 실어 와요", 7]]
-const STOMP_R := 74.0
+	["블록 골렘", "robot", 0, "첫 타격 번개가 곁의 적 2명에게 1 피해", 3],
+	["공룡", "dino", 0, "적을 맞히고 착지하면 쿵! 곁의 적 1 피해, 밀쳐요", 4],
+	["코끼리", "elephant", 60, "하트 6칸, 맞으면 충격파로 곁의 적 1 피해", 5],
+	["병정", "soldier", 0, "적을 못 맞힌 돌진이 끝나면 유도탄 1발", 6],
+	["덤프트럭", "truck", 100, "착지하면 탄환 3발 막는 블록, 코인 +25%", 7]]
+## The dinosaur's stomp: reach, how far it throws foes back and how much later they attack.
+const STOMP_R := 60.0
+const STOMP_PUSH := 44.0
+const STOMP_WAIT := 0.0
+## The elephant's shockwave when it loses a heart: reach and damage. It also wipes enemy shots in reach.
+const TRUNK_R := 115.0
+const TRUNK_HIT := 1
+## The soldier's homing shots after a dash that hit no one.
+const VOLLEY := 1
+## The dump truck's block pile: blocks (one per stopped shot), seconds it stays, reach, how many at once.
+const PILE_BLOCKS := 3
+const PILE_STAY := 6.0
+const PILE_R := 36.0
+const PILE_MAX := 2
 ## The golden teeth: how long it stays, how fast it runs, what it pays.
 const GOLD_STAY := 7.0
 const GOLD_SPEED := 92.0
@@ -131,6 +145,13 @@ class Aim extends Pt:
 	var left := 0.0
 
 
+## A dump truck block pile. n blocks left, t seconds left, age since it fell.
+class Pile extends Pt:
+	var n := 0
+	var t := 0.0
+	var age := 0.0
+
+
 class Timed extends Pt:
 	var t := 0.0
 	## What a ring on the ground says when it costs the last heart. Empty is the drum monkey's.
@@ -194,6 +215,9 @@ class Foe extends Pt:
 	var rush: Aim
 	var rounds := 0
 	var dazed := 0.0
+	## A hero skill throws it back: speed now, and how long the slide lasts.
+	var slide: Pt
+	var slide_t := 0.0
 	## A top that has been knocked still. It fights on as a plain enemy but keeps its own picture.
 	var dizzy := false
 	var second := false
@@ -484,6 +508,23 @@ var run_dia := 0
 const ATTEND_DIA := 5
 const MISSION_DIA := 5
 const BOSS_DIA := 10
+## The workshop (공방): account-wide talents bought with coins, a small step each level.
+## id, name, what one level gives (%d is the total), price of each level.
+## Nothing bought keeps every rule exactly as it was.
+const TALENTS := [["heart", "하트", "최대 하트 +%d", [150, 450]],
+	["charge", "충전", "충전 시간 -%d%%", [40, 90, 160, 250, 360]],
+	["xp", "경험치", "경험치 +%d%%", [40, 90, 160, 250, 360]],
+	["coin", "코인", "코인 +%d%%", [30, 70, 130, 210, 310]],
+	["reroll", "다시 뽑기", "다시 뽑기 +%d번", [120, 320]],
+	["reach", "자석", "줍는 범위 +%d%%", [50, 120, 220]]]
+## What each level shows: hearts, percent, percent, percent, rerolls, percent.
+const TALENT_STEP := [1, 3, 4, 4, 1, 10]
+const TALENT_CHARGE := .03
+const TALENT_XP := .04
+const TALENT_COIN := .04
+## About a tenth of the plain pickup range (width 13 + GEM_REACH 22) a level.
+const TALENT_REACH := 3.5
+var talents: Array = [0, 0, 0, 0, 0, 0]
 var owned: Array = [0]
 var hero := 0
 var best := 0
@@ -608,6 +649,9 @@ var traps: Array[Trap] = []
 var tracks: Array[Track] = []
 ## Rings that spread from the drum monkey's slam. r is the radius now.
 var quakes: Array[Timed] = []
+var piles: Array[Pile] = []
+## Where the elephant was hurt, for a shockwave after the enemies have stepped.
+var trunk: Pt
 var items: Array[Item] = []
 var gems: Array[Gem] = []
 var pulls: Array[Pull] = []
@@ -730,7 +774,15 @@ func delay_at(lv: int, who: int) -> float:
 
 
 func delay() -> float:
-	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0)
+	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0) * (1 - TALENT_CHARGE * talent("charge"))
+
+
+## A workshop talent's level, by id.
+func talent(id: String) -> int:
+	for i in TALENTS.size():
+		if TALENTS[i][0] == id:
+			return talents[i]
+	return 0
 
 
 ## Today's challenge rule in this run, or "" outside the challenge.
@@ -756,12 +808,17 @@ func hero_size() -> float:
 const GEM_REACH := 22.0
 
 
+## The pickup range past the dash line, with the workshop magnet.
+func gem_reach() -> float:
+	return GEM_REACH + TALENT_REACH * talent("reach")
+
+
 func width() -> float:
 	return 13.0 + levels[2] * 4
 
 
 func area() -> float:
-	return 62.0 + levels[1] * 18
+	return (62.0 + levels[1] * 18) * (NOVA_AREA if evo(0) else 1.0)
 
 
 func reach() -> float:
@@ -880,7 +937,7 @@ func combo_bonus() -> int:
 	if levels.size() <= 20 or not levels[20] or combo.is_empty() or combo.left <= 0:
 		return 0
 	@warning_ignore("integer_division")
-	return mini(2 * levels[20], int(combo.n) / COMBO_STEP)
+	return mini(2 * levels[20] + (2 if evo(5) else 0), int(combo.n) / (EVO_COMBO_STEP if evo(5) else COMBO_STEP))
 
 
 ## Greed level, read safely while levels is still empty.
@@ -899,6 +956,63 @@ func pairs_done() -> int:
 		if levels.size() > pair[1] and levels[pair[0]] > 0 and levels[pair[1]] > 0:
 			n += 1
 	return n
+
+
+## Evolutions: [augment at its last level, partner held, name]. Choices hold them as EVO + index.
+const EVOLVE := [[1, 2, "초신성"], [3, 9, "유성우"], [7, 14, "불꽃 질풍"], [15, 11, "번개 폭풍"], [16, 1, "연발 폭죽"], [20, 13, "폭주 엔진"]]
+const EVO := 100
+const EVO_LINES := ["착지 폭발이 1.4배 넓고 피해 +2", "벽에 튕길 때 유도탄이 두 배", "불길이 두 배 오래 타고 피해 2",
+	"모든 타격에서 번개가 튀어요", "폭죽에 쓰러진 적도 다시 터져요", "콤보 3마다 돌진 피해 +1"]
+const NOVA_AREA := 1.4
+const NOVA_DAMAGE := 2
+const BLAZE_LIFE := 4.4
+const EVO_COMBO_STEP := 3
+## Pops set off by pops, at most this deep.
+const POP_CHAIN := 2
+## Evolutions taken this run, by index.
+var evolved: Array = []
+## A rare card gives two levels at once. Chance per card that has two levels left.
+const RARE_CHANCE := .15
+const RARE_BOON_CHANCE := .35
+var rares: Array = []
+## Start boons, picked once at the start of a normal run. Choices hold them like the chests.
+const BOON_AUG := -10
+const BOON_HEART := -11
+const BOON_GOLD := -12
+const BOON_XP := -13
+const BOON_REROLL := -14
+const BOON_RARE := -15
+const BOONS := [BOON_AUG, BOON_HEART, BOON_GOLD, BOON_XP, BOON_REROLL, BOON_RARE]
+const BOON_GOLD_MORE := .3
+const BOON_XP_MORE := .25
+const BOON_REROLLS := 2
+## Augments the start boon can hand out.
+const BOON_AUGS := [8, 11, 12, 13, 14, 15, 16, 17, 19, 20]
+var boon_aug := -1
+
+
+func evo(i: int) -> bool:
+	return evolved.has(i)
+
+
+func boon() -> int:
+	return run_kit.get("boon", 0)
+
+
+## Evolutions that can be offered now.
+func evolve_ready() -> Array:
+	var out := []
+	if levels.size() < LIMIT.size():
+		return out
+	for i in EVOLVE.size():
+		var e: Array = EVOLVE[i]
+		if not evolved.has(i) and levels[e[0]] >= LIMIT[e[0]] and levels[e[1]] > 0:
+			out.append(i)
+	return out
+
+
+func rare_chance() -> float:
+	return RARE_BOON_CHANCE if boon() == BOON_RARE else RARE_CHANCE
 
 
 ## The augment already held that k would pair with, or -1.
@@ -930,6 +1044,9 @@ func load_save() -> void:
 	plays = whole(v.get("plays"))
 	attend_day = whole(v.get("attend"))
 	boss_paid = whole(v.get("boss_dia"))
+	talents = []
+	for t in TALENTS:
+		talents.append(mini(whole(v.talents.get(t[0])), t[3].size()) if v.get("talents") is Dictionary else 0)
 	if v.get("capsule") is Dictionary:
 		pity = mini(whole(v.capsule.get("pity")), 9)
 		draws = whole(v.capsule.get("draws"))
@@ -1025,6 +1142,9 @@ func save() -> void:
 		data.login = account
 	data.plays = plays
 	data.capsule = {"pity": pity, "draws": draws}
+	data.talents = {}
+	for i in TALENTS.size():
+		data.talents[TALENTS[i][0]] = talents[i]
 	data.attend = attend_day
 	data.boss_dia = boss_paid
 	data.stats = {"kills": life_kills, "bosses": life_bosses, "dodges": life_dodges, "elites": life_elites, "sweeps": life_sweeps, "buys": life_buys, "chests": life_chests, "pairs": best_pairs, "combo": best_combo, "dailies": daily_wins}

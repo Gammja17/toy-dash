@@ -39,11 +39,13 @@ func start(kit := {}) -> void:
 	gems = []
 	pools = []
 	quakes = []
+	piles = []
+	trunk = null
 	traps = []
 	tracks = []
 	items = []
 	hp_time = 0
-	cap = 6 if power() == 5 else 5
+	cap = (6 if power() == 5 else 5) + talent("heart")
 	hp = cap
 	score = 0
 	room = 0
@@ -64,12 +66,15 @@ func start(kit := {}) -> void:
 	run_buys = 0
 	run_missions = 0
 	elites_told = []
-	rerolls = REROLLS
+	rerolls = REROLLS + talent("reroll")
 	earned = 0
 	run_dia = 0
 	run_time = 0
 	levels.fill(0)
 	perks = []
+	evolved = []
+	rares = []
+	boon_aug = -1
 	time = 0
 	first = not kit.get("skip", false)
 	if kit.get("skip", false):
@@ -453,6 +458,7 @@ func rest_now() -> void:
 	clear_barrier()
 	pools = []
 	quakes = []
+	piles = []
 	traps = []
 	tracks = []
 	shots = []
@@ -521,7 +527,7 @@ func mission(kind: String, n: int, top := false) -> void:
 
 
 func pay(n: float) -> void:
-	gold_part += n * (1 + GREED_GOLD * greed()) * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
+	gold_part += n * (1 + GREED_GOLD * greed()) * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0) * (1 + TALENT_COIN * talent("coin")) * (1 + BOON_GOLD_MORE if boon() == BOON_GOLD else 1.0)
 	var coins := floori(gold_part)
 	gold_part -= coins
 	bank += coins
@@ -696,7 +702,7 @@ func collect(a: Pt = null, d := 0.0) -> void:
 			impact(o.x, o.y, 3, "#73caff")
 	items = left
 	var kept: Array[Gem] = []
-	var radius := width() + GEM_REACH
+	var radius := width() + gem_reach()
 	for g in gems:
 		if not magnet and (time - g.at < g.span or (near(g, a, p, d) if a else span(p, g)) > radius):
 			kept.append(g)
@@ -724,13 +730,13 @@ func collect(a: Pt = null, d := 0.0) -> void:
 		popup = add_fx("xp", p.x, p.y)
 		popup.vy = -65
 	popup.amount += 4 * n
-	xp += n
+	xp += n * (1 + TALENT_XP * talent("xp")) * (1 + BOON_XP_MORE if boon() == BOON_XP else 1.0)
 	streak = (streak + 1) % 8 if time - last_chirp < .28 else 0
 	last_chirp = time
 	sample("item_gem_01", .076, 1.06 + .085 * streak, .035, "pickup")
 	if n >= 1 or streak == 4:
 		pluck(1175, .11, .016, "sine", .036, 1568)
-	while xp >= need() and pool_now().size():
+	while xp >= need() and (pool_now().size() or evolve_ready().size()):
 		xp -= need()
 		act("level", p.x, p.y + 10)
 		rank += 1
@@ -751,13 +757,14 @@ func reroll() -> void:
 	rerolls -= 1
 	var pool := pool_now().filter(func(i: int) -> bool: return not choices.has(i))
 	var old := choices.duplicate()
-	choices = []
+	choices = old.filter(func(i: int) -> bool: return i >= EVO)
 	while pool.size() and choices.size() < 3:
 		choices.append(pool.pop_at(int(rnd.call() * pool.size())))
 	# Too few new ones left: fill up with the old cards.
 	for i in old:
 		if choices.size() < 3 and not choices.has(i):
 			choices.append(i)
+	roll_rares()
 	buttons = []
 	reveal = ui_time
 	sample("reveal", .6, 1.15)
@@ -773,6 +780,9 @@ func choose(chained := false) -> void:
 			pool.erase(i)
 			choices.append(i)
 	var prior := pool.filter(func(i: int) -> bool: return levels[i] > 0)
+	var ready := evolve_ready()
+	if ready.size():
+		choices.append(EVO + ready[0])
 	if rank - stock == 0:
 		for i in [7, 5, 8]:
 			add.call(i)
@@ -789,6 +799,7 @@ func choose(chained := false) -> void:
 	if choices.is_empty():
 		stock = 0
 		return
+	roll_rares()
 	buttons = []
 	back = mode
 	mode = "pick"
@@ -797,8 +808,76 @@ func choose(chained := false) -> void:
 		sample("reveal", .6)
 
 
+## Which of the cards on offer come up rare: two levels in one pick. The two guided picks never do.
+func roll_rares() -> void:
+	rares = []
+	if rank - stock < 2:
+		return
+	for k: int in choices:
+		if k >= 0 and k < EVO and LIMIT[k] - levels[k] >= 2 and rnd.call() < rare_chance():
+			rares.append(k)
+
+
+## Three start boons to choose from at the start of a normal run.
+func offer_boons() -> void:
+	var held := BOON_AUGS.filter(func(k: int) -> bool: return levels[k] == 0)
+	boon_aug = held[int(rnd.call() * held.size())] if held.size() else -1
+	var pool := BOONS.filter(func(k: int) -> bool: return k != BOON_AUG or boon_aug >= 0)
+	choices = []
+	while pool.size() and choices.size() < 3:
+		choices.append(pool.pop_at(int(rnd.call() * pool.size())))
+	rares = []
+	buttons = []
+	back = mode
+	mode = "pick"
+	reveal = ui_time
+	sample("reveal", .6)
+
+
+func take_boon(k: int) -> void:
+	run_kit.boon = k
+	if k == BOON_AUG and boon_aug >= 0:
+		levels[boon_aug] = 1
+		if not perks.has(boon_aug):
+			perks.append(boon_aug)
+		note("%s  Lv.1" % AUGMENTS[boon_aug], ICE)
+	elif k == BOON_HEART:
+		cap += 1
+		hp = cap
+		hp_time = 2
+		note("하트 +1  ♥ %d / %d" % [hp, cap], "#ff8079")
+	elif k == BOON_REROLL:
+		rerolls += BOON_REROLLS
+		note("다시 뽑기 +%d번" % BOON_REROLLS, ICE)
+	else:
+		note(boon_title(k), GOLD)
+
+
+func boon_title(k: int) -> String:
+	match k:
+		BOON_AUG: return "강화 하나 들고 출발"
+		BOON_HEART: return "하트 +1"
+		BOON_GOLD: return "코인 +%d%%" % roundi(BOON_GOLD_MORE * 100)
+		BOON_XP: return "경험치 +%d%%" % roundi(BOON_XP_MORE * 100)
+		BOON_REROLL: return "다시 뽑기 +%d번" % BOON_REROLLS
+		BOON_RARE: return "희귀 카드 더 자주"
+	return ""
+
+
+func boon_line(k: int) -> String:
+	match k:
+		BOON_AUG: return "%s Lv.1로 시작해요" % AUGMENTS[boon_aug] if boon_aug >= 0 else ""
+		BOON_HEART: return "이번 판 최대 하트 +1칸"
+		BOON_GOLD: return "이번 판 코인을 더 받아요"
+		BOON_XP: return "경험치 조각을 더 받아요"
+		BOON_REROLL: return "강화 카드를 더 바꿀 수 있어요"
+		BOON_RARE: return "희귀 카드 확률 %d%% → %d%%" % [roundi(RARE_CHANCE * 100), roundi(RARE_BOON_CHANCE * 100)]
+	return ""
+
+
 func open_chest() -> void:
 	chest_due = false
+	rares = []
 	choices = [CHEST_GOLD, MERCH_HEART, MERCH_LEVEL] if merchant_wave() else [CHEST_GOLD, CHEST_HEART, CHEST_LEVEL]
 	if merchant_wave():
 		chime([1319, 1047], .16, .05)
@@ -872,6 +951,17 @@ func open_reward(k: int) -> void:
 func take(k: int) -> void:
 	if mode != "pick" or not choices.has(k):
 		return
+	if BOONS.has(k):
+		buttons = []
+		mode = back
+		take_boon(k)
+		sample("reveal", .6, 1.25)
+		if stock:
+			choose(true)
+		return
+	if k >= EVO:
+		take_evolution(k - EVO)
+		return
 	if k < 0 and not can_buy(k):
 		sample("metal_01", .1, .6)
 		return
@@ -888,18 +978,19 @@ func take(k: int) -> void:
 		return
 	var last := slots()
 	var part := refill / delay()
-	levels[k] += 1
+	var up := mini(2 if rares.has(k) else 1, LIMIT[k] - levels[k])
+	levels[k] += up
 	online.log_event("upgrade_pick", {"id": k, "level": levels[k]})
 	stock -= 1
 	if k == 18:
-		cap = maxi(2, cap - 1)
+		cap = maxi(2, cap - up)
 		hp = mini(hp, cap)
 		hp_time = 2
 	if not perks.has(k):
 		perks.append(k)
 	charges += slots() - last
 	refill = part * delay()
-	if pool_now().is_empty():
+	if pool_now().is_empty() and evolve_ready().is_empty():
 		stock = 0
 	buttons = []
 	mode = back
@@ -910,8 +1001,25 @@ func take(k: int) -> void:
 	if levels[k] == 1 and mate >= 0:
 		note("궁합 완성  점수 +%d%%" % roundi(PAIR_SCORE * 100 * pairs_done()), GOLD, "%s + %s" % [AUGMENTS[mate], AUGMENTS[k]], 2.2)
 		chime([659, 880, 1175], .06, .04)
+	elif up > 1:
+		note("희귀  %s  Lv.%d" % [AUGMENTS[k], levels[k]], "#c39bff")
 	else:
 		note("%s  Lv.%d" % [AUGMENTS[k], levels[k]], ICE)
+	if stock:
+		choose(true)
+
+
+func take_evolution(i: int) -> void:
+	evolved.append(i)
+	online.log_event("upgrade_pick", {"id": EVO + i, "level": 1})
+	stock -= 1
+	if pool_now().is_empty() and evolve_ready().is_empty():
+		stock = 0
+	buttons = []
+	mode = back
+	sample("reveal", .6, 1.25)
+	note("진화  %s" % EVOLVE[i][2], GOLD, "%s + %s" % [AUGMENTS[EVOLVE[i][0]], AUGMENTS[EVOLVE[i][1]]], 2.2)
+	chime([659, 880, 1175, 1568], .06, .04)
 	if stock:
 		choose(true)
 
@@ -998,6 +1106,8 @@ func hurt(moving: bool, why := "알 수 없는 공격", src: Pt = null, poison :
 	haptic(45)
 	act("heart", p.x, p.y - 64)
 	if hp:
+		if power() == 5:
+			trunk = Pt.new(p.x, p.y)
 		stun = maxf(stun, .05 if poison else .1)
 		zoom = maxf(zoom, .03)
 		if not poison:
@@ -1264,6 +1374,8 @@ func finish_dash() -> void:
 		o.segs = d.history
 		# What this dash already struck does not burn on the same pass.
 		o.hit = d.hit.duplicate()
+		if evo(2):
+			o.t = BLAZE_LIFE
 		fires.append(o)
 
 
@@ -1274,9 +1386,14 @@ func _dash_kill(e: Foe) -> void:
 		act("blast", e.x, e.y, {"r": r * .8})
 		act("ring", e.x, e.y, {"col": "#ffb35c", "r": r})
 		beep(150, 60, .2)
+		var fell := []
 		for o in foes:
 			if o != e and o.h > 0 and span(o, e) < r + o.r:
 				harm(o, pop_damage(), e)
+				if o.h <= 0:
+					fell.append(o)
+		if evo(4):
+			_pop_again(fell, 1)
 	if levels[15]:
 		var from: Foe = e
 		var done := {e: true}
@@ -1295,12 +1412,44 @@ func _dash_kill(e: Foe) -> void:
 			chime([1319, 1760, 2093].slice(0, done.size() - 1), .03, .03)
 
 
+## The fireworks evolution: what a pop knocks out pops too, a little smaller, up to POP_CHAIN deep.
+func _pop_again(fell: Array, depth: int) -> void:
+	var r: float = POP_R[levels[16]] * .8
+	var more := []
+	for e: Foe in fell:
+		act("ring", e.x, e.y, {"col": "#ffb35c", "r": r})
+		for o in foes:
+			if o != e and o.h > 0 and span(o, e) < r + o.r:
+				harm(o, pop_damage(), e)
+				if o.h <= 0:
+					more.append(o)
+	if more.size() and depth < POP_CHAIN:
+		_pop_again(more, depth + 1)
+
+
+## The lightning evolution: a hit that does not kill still sends the chain on.
+func _arc(e: Foe) -> void:
+	var from: Foe = e
+	var done := {e: true}
+	for j in levels[15]:
+		var next: Foe = null
+		for o in foes:
+			if o.h > 0 and not done.has(o) and span(o, from) < ARC_REACH and (not next or span(o, from) < span(next, from)):
+				next = o
+		if not next:
+			break
+		done[next] = true
+		add_fx("bolt", from.x, from.y).to = Pt.new(next.x, next.y)
+		harm(next, base_damage(), from)
+		from = next
+
+
 func pop_damage() -> int:
 	return levels[16] + rank / 12
 
 
 func star_damage() -> int:
-	return (levels[1] + 1) / 2
+	return (levels[1] + 1) / 2 + (NOVA_DAMAGE if evo(0) else 0)
 
 
 func mirror_damage() -> int:
@@ -1309,7 +1458,7 @@ func mirror_damage() -> int:
 
 ## Homing stars one dash may send: the start and the wall bounces share this.
 func star_cap() -> int:
-	return 2 * levels[3]
+	return 2 * levels[3] * (2 if evo(1) else 1)
 
 
 ## Split shards fly out from the first enemy a dash strikes.
@@ -2154,7 +2303,7 @@ func _step_puzzles(dt: float) -> void:
 				if s.foe == e and s.kind == "enemy" or near(e, s.a, s.b, s.d) < e.r + 5:
 					trail.hit[e] = true
 					e.burnt = time
-					harm(e, 1, s.a)
+					harm(e, 2 if evo(2) else 1, s.a)
 					break
 	fires = fires.filter(func(o: Fire) -> bool: return o.t > 0)
 	if ghost:
@@ -2272,6 +2421,7 @@ func update(dt: float) -> void:
 	_step_shots(dt, moving)
 	if not hp:
 		return
+	_hero_step(dt)
 	foes = foes.filter(func(e: Foe) -> bool: return e.h > 0)
 	if mode == "play" and not dash:
 		var over := foes.is_empty() and portals.is_empty() and not spawn_left
@@ -2281,7 +2431,7 @@ func update(dt: float) -> void:
 			foes = []
 			drag = null
 			rest_now()
-	if not dash and gems.any(func(g: Gem) -> bool: return time - g.at >= g.span and span(g, p) <= width() + GEM_REACH):
+	if not dash and gems.any(func(g: Gem) -> bool: return time - g.at >= g.span and span(g, p) <= width() + gem_reach()):
 		collect()
 	if chest_due and not dash and not drag and mode == "rest":
 		open_chest()
@@ -2345,6 +2495,8 @@ func _contact(seg: Seg) -> void:
 	hero_hit(e)
 	if levels[17] and not dash.split:
 		_split(e, seg)
+	if evo(3) and levels[15] and e.h > 0:
+		_arc(e)
 	var dead := e.h <= 0
 	bump(e.x + seg.nx * e.r, e.y + seg.ny * e.r, seg.nx, seg.ny, dash.contacts, "kill" if dead else "enemy")
 	# A pinned rattle must never stack hit stops.
@@ -2388,23 +2540,33 @@ func _bounce(seg: Seg) -> void:
 		kick(-seg.nx, -seg.ny, 3)
 		haptic(7)
 	if levels[3] and seg.wall:
-		shoot(ceili(levels[3] / 2.0), true)
-	if power() == 6 and seg.wall and not dash.fired:
-		dash.fired = true
-		shoot(1)
+		shoot(ceili(levels[3] / 2.0) * (2 if evo(1) else 1), true)
 
 
 func _land() -> void:
-	# The dinosaur lands with a stomp after any dash that struck someone.
+	# The dinosaur lands with a stomp after any dash that struck someone, and throws the close foes back.
 	if power() == 4 and dash.contacts:
 		shake = maxf(shake, 7)
 		beep(120, 40, .25)
 		for e in foes:
 			if e.h > 0 and span(p, e) < STOMP_R + e.r:
 				harm(e, 1, p)
+				throw(e, p, STOMP_PUSH, STOMP_WAIT)
 		var thump := add_fx("ring", p.x, p.y)
 		thump.col = "#9fe36b"
 		thump.r = STOMP_R
+		act("dust", p.x, p.y)
+	# A soldier's dash that struck no one ends in a homing volley. The dump truck tips its blocks where it stops.
+	if power() == 6 and not dash.contacts:
+		shoot(VOLLEY)
+	if power() == 7:
+		var pile := Pile.new(p.x, p.y)
+		pile.n = PILE_BLOCKS
+		pile.t = PILE_STAY
+		piles.append(pile)
+		if piles.size() > PILE_MAX:
+			piles.pop_front()
+		beep(150, 90, .12)
 	if levels[1]:
 		impact(p.x, p.y, levels[1], GOLD)
 		beep(170, 50, .23)
@@ -2448,6 +2610,14 @@ func _land() -> void:
 
 
 func _step_foe(e: Foe, dt: float, moving: bool) -> void:
+	if e.slide_t > 0:
+		e.slide_t -= dt
+		e.x += e.slide.x * dt
+		e.y += e.slide.y * dt
+		var k := exp(-dt * 9)
+		e.slide.x *= k
+		e.slide.y *= k
+		keep(e, body_pad(e, 6))
 	if e.volley:
 		e.volley.t -= dt
 		if e.volley.t <= 0:
@@ -2537,6 +2707,8 @@ func _step_shots(dt: float, moving: bool) -> void:
 					impact(o.x, o.y, 2, GOLD)
 					break
 			continue
+		if piles.size() and _stopped(o):
+			continue
 		if span(o, p) >= 18:
 			continue
 		if moving:
@@ -2557,6 +2729,56 @@ func _step_shots(dt: float, moving: bool) -> void:
 		return not o.dead and o.x > 18 and o.x < 402 and o.y > 106 and o.y < 694 \
 			and edges.all(func(w: Edge) -> bool: return inset(o, w) >= -4) \
 			and not rocks.any(func(r: Rock) -> bool: return rock_gap(o, r) < -10))
+
+
+# Hero skills
+
+## A hero skill throws a foe back from a point and puts its next attack off a little. Bosses only wait.
+func throw(e: Foe, from: Pt, d: float, wait: float) -> void:
+	if e.h <= 0:
+		return
+	e.t += wait
+	if e.type == 4 or e.guard:
+		return
+	var far := maxf(1.0, span(e, from))
+	# The slide slows by exp(-9 t), so it ends about d pixels away.
+	e.slide = Pt.new((e.x - from.x) / far * d * 9, (e.y - from.y) / far * d * 9)
+	e.slide_t = .25
+
+
+## A dump truck block takes the shot.
+func _stopped(o: Shot) -> bool:
+	for b in piles:
+		if b.n > 0 and span(o, b) < PILE_R:
+			b.n -= 1
+			if not b.n:
+				b.t = minf(b.t, .3)
+			o.dead = true
+			act("dust", o.x, o.y)
+			beep(520, 260, .05, .03)
+			return true
+	return false
+
+
+## After the enemies and shots have moved: block piles age, and the elephant stamps back once it was hurt.
+func _hero_step(dt: float) -> void:
+	for b in piles:
+		b.t -= dt
+		b.age += dt
+	piles = piles.filter(func(b: Pile) -> bool: return b.t > 0)
+	if not trunk:
+		return
+	var at := trunk
+	trunk = null
+	shake = maxf(shake, 9)
+	beep(110, 38, .3)
+	for e in foes:
+		if e.h > 0 and span(at, e) < TRUNK_R + e.r:
+			harm(e, TRUNK_HIT, at)
+			throw(e, at, STOMP_PUSH, STOMP_WAIT)
+	shots = shots.filter(func(o: Shot) -> bool: return o.own or span(at, o) >= TRUNK_R)
+	act("ring", at.x, at.y, {"col": "#8fe0c8", "r": TRUNK_R})
+	act("ring", at.x, at.y, {"col": "#fffbe6", "r": TRUNK_R * .6, "delay": .08})
 
 
 # Touch

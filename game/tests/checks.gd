@@ -673,9 +673,73 @@ func _ready() -> void:
 	_money()
 	_flow()
 	_fence()
+	_workshop()
+	_heroes()
+	_builds()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
+
+
+## The workshop: buying talents, keeping them, and what they change in a run.
+func _workshop() -> void:
+	clear()
+	# A save from before the workshop.
+	put(SAVE, "{\"bank\":200,\"owned\":[0],\"hero\":0,\"best\":3,\"high\":500,\"sound\":true,\"music\":true}")
+	var g := fresh()
+	expect("an old save has no talents", g.talents == [0, 0, 0, 0, 0, 0] and g.bank == 200)
+	g.begin_run()
+	var base_delay: float = g.delay()
+	expect("no talents leave the run as it was", g.cap == 5 and g.hp == 5 and g.rerolls == 1 and g.gem_reach() == 22.0 and is_equal_approx(base_delay, 1.45))
+	g.go_home()
+	g.bank = 200
+	g.ui_time = 10.0
+	g.open_workshop()
+	g.buy_talent(0)
+	g.buy_talent(3)
+	expect("one tap buys one level, a quick second tap is ignored", g.bank == 50 and g.talents == [1, 0, 0, 0, 0, 0])
+	g.ui_time += 1
+	g.buy_talent(3)
+	expect("the next tap buys again", g.bank == 20 and g.talents == [1, 0, 0, 1, 0, 0])
+	g.ui_time += 1
+	g.buy_talent(0)
+	expect("too few coins is refused", g.bank == 20 and g.talents[0] == 1 and g.workshop_note.contains("430"))
+	g.bank = 2000
+	g.talents[4] = 2
+	g.ui_time += 1
+	g.buy_talent(4)
+	expect("a full talent costs nothing more", g.bank == 2000 and g.talents[4] == 2 and g.talent_price(4) == 0)
+	g.save()
+	drop(g)
+	g = fresh()
+	var saved: Variant = g.read_json(SAVE)
+	expect("talents survive a restart", g.talents == [1, 0, 0, 1, 2, 0] and g.bank == 2000 and saved.talents.heart == 1 and saved.talents.reroll == 2)
+	drop(g)
+	put(SAVE, "{\"bank\":5,\"talents\":{\"heart\":99,\"xp\":-3,\"coin\":\"x\",\"reach\":1.5,\"charge\":4,\"zap\":3}}")
+	g = fresh()
+	expect("broken talent values read safely", g.talents == [2, 4, 0, 0, 0, 0])
+	g.talents = [2, 5, 5, 5, 2, 3]
+	g.begin_run()
+	expect("talents apply at the start", g.cap == 7 and g.hp == 7 and g.rerolls == 3 and is_equal_approx(g.delay(), 1.45 * .85) and is_equal_approx(g.gem_reach(), 32.5))
+	var was: int = g.bank
+	g.pay(10)
+	expect("coins come in 20% faster", g.bank - was == 12)
+	g.gems.clear()
+	g.items.clear()
+	var o := Core.Gem.new(g.p.x + 40, g.p.y)
+	o.v = 1.0
+	o.at = g.time - 1
+	g.gems.append(o)
+	g.xp = 0
+	g.collect()
+	expect("shards are picked up from further and give 20% more", g.gems.is_empty() and is_equal_approx(g.xp, 1.2))
+	g.talents = [0, 0, 0, 0, 0, 0]
+	g.gems.append(o)
+	g.xp = 0
+	g.collect()
+	expect("without the magnet the same shard stays", g.gems.size() == 1 and g.xp == 0.0)
+	drop(g)
+	clear()
 
 
 ## A game in the middle of a run on this wave, with no enemies on the field.
@@ -1511,3 +1575,308 @@ func _fence() -> void:
 				moved += 1
 		expect("floor %d bends into %d with nothing left outside %s, %d shards swept, at most %.0f from the nearest spot" % [from, to, where, moved, far], where.is_empty() and steps < 200 and far < 40)
 	drop(g)
+
+
+## A game with one hero on wave 3, the hero at the bottom middle and no enemies yet.
+func _hero_at(who: int) -> Node2D:
+	var g := fresh()
+	g.hero = who
+	g.start({})
+	g.first = false
+	g.room = 3
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.p = Core.Pt.new(210, 600)
+	return g
+
+
+## The four later heroes each play their own way: stomp and shove, shockwave when hit, volley, block pile.
+func _heroes() -> void:
+	expect("every hero's shop line gives a real number", Core.CAST.all(func(c: Array) -> bool: return RegEx.create_from_string("[0-9]").search(c[3]) != null))
+	var powers := {}
+	for c in Core.CAST:
+		powers[c[4]] = true
+	expect("every hero has its own power", powers.size() == Core.CAST.size())
+	# Dinosaur: the stomp hurts, throws the close foe back and puts off its attack. A foe out of reach is left alone.
+	var g := _hero_at(4)
+	var near := _foe(g, 270, 600, 3)
+	var far := _foe(g, 210, 420, 3)
+	var wait0 := near.t
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	expect("the dinosaur's stomp costs the close foe a heart and adds STOMP_WAIT to its attack wait", near.h == 2 and is_equal_approx(near.t, wait0 + g.STOMP_WAIT) and far.h == 3)
+	expect("and throws it straight away from the landing", near.slide.x > 0 and absf(near.slide.y) < .01 and near.slide_t > 0)
+	var x0 := near.x
+	var slid := 0.0
+	while near.slide_t > 0:
+		var before := near.x
+		g._step_foe(near, .016, false)
+		slid += near.x - before
+	expect("about %d px" % g.STOMP_PUSH, slid > g.STOMP_PUSH * .75 and slid < g.STOMP_PUSH * 1.1 and near.x > x0)
+	g.dash = Core.Dash.new()
+	var h0 := near.h
+	g.p = Core.Pt.new(near.x - 30, near.y)
+	g._land()
+	expect("so no stomp then", near.h == h0)
+	drop(g)
+	g = _hero_at(4)
+	var king := _foe(g, 260, 600, 40, 4)
+	var kx := king.x
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	for i in 20:
+		g._step_foe(king, .016, false)
+	expect("a boss is not thrown by the stomp", absf(king.x - kx) < 30)
+	drop(g)
+	# Elephant: six hearts, and a lost heart sends a shockwave that hurts close foes and wipes close enemy shots.
+	g = _hero_at(5)
+	near = _foe(g, 270, 600, 4)
+	far = _foe(g, 210, 300, 4)
+	var shot: Core.Shot = g._shot(Core.Pt.new(210, 520), PI / 2, 100, far)
+	var away: Core.Shot = g._shot(Core.Pt.new(60, 200), 0, 100, far)
+	g.inv = 0
+	g.hurt(false, "x", near)
+	g._hero_step(.016)
+	expect("the elephant's shockwave deals %d to a close foe and none to a far one" % g.TRUNK_HIT, g.hp == 5 and near.h == 4 - g.TRUNK_HIT and far.h == 4)
+	expect("and wipes the enemy shots in reach only", not g.shots.has(shot) and g.shots.has(away))
+	expect("it goes off once per lost heart", g.trunk == null)
+	drop(g)
+	g = _hero_at(0)
+	near = _foe(g, 270, 600, 4)
+	g.inv = 0
+	g.hurt(false, "x", near)
+	g._hero_step(.016)
+	expect("other heroes have no shockwave", near.h == 4 and g.trunk == null)
+	drop(g)
+	# Soldier: a dash that hit no one ends with a homing volley. No volley with nothing to aim at.
+	g = _hero_at(6)
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("no volley without enemies", g.shots.is_empty())
+	_foe(g, 210, 300, 4)
+	_foe(g, 100, 300, 4)
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("the soldier fires %d homing shots as a missed dash stops" % g.VOLLEY, g.shots.size() == g.VOLLEY and g.shots.all(func(o) -> bool: return o.own and o.magic))
+	g.shots.clear()
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	expect("a dash that struck someone fires none", g.shots.is_empty())
+	drop(g)
+	# Dump truck: a pile where it stops. Each block stops one enemy shot. Two piles at most, gone after a while.
+	g = _hero_at(7)
+	var shooter := _foe(g, 60, 160, 4)
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("the dump truck tips a pile of %d blocks where it stops" % g.PILE_BLOCKS, g.piles.size() == 1 and g.piles[0].n == g.PILE_BLOCKS and g.piles[0].x == 210 and g.piles[0].y == 600)
+	g.p = Core.Pt.new(210, 300)
+	var into: Core.Shot = g._shot(Core.Pt.new(210, 600 - g.PILE_R - 2), PI / 2, 200, shooter)
+	g._step_shots(.016, false)
+	expect("a block stops an enemy shot", not g.shots.has(into) and g.piles[0].n == g.PILE_BLOCKS - 1)
+	var mine: Core.Shot = g._shot(Core.Pt.new(210, 600 - g.PILE_R - 4), PI / 2, 200)
+	mine.own = true
+	g._step_shots(.016, false)
+	expect("the hero's own shots pass", g.shots.has(mine) and g.piles[0].n == g.PILE_BLOCKS - 1)
+	for i in 3:
+		g.p = Core.Pt.new(100 + i * 60, 400)
+		g.dash = Core.Dash.new()
+		g._land()
+	expect("no more than %d piles at once" % g.PILE_MAX, g.piles.size() == g.PILE_MAX and g.piles[-1].x == 220)
+	for i in int(g.PILE_STAY / .1) + 2:
+		g._hero_step(.1)
+	expect("piles go after %d seconds" % g.PILE_STAY, g.piles.is_empty())
+	g.dash = Core.Dash.new()
+	g._land()
+	g.rest_now()
+	expect("and the rest between waves clears them", g.piles.is_empty())
+	drop(g)
+	g = _hero_at(2)
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("other heroes leave no pile", g.piles.is_empty())
+	drop(g)
+
+
+## Rare cards, evolutions and the start boons.
+func _builds() -> void:
+	clear()
+	var g := _at(12)
+	var zero := func() -> float: return 0.0
+	var one := func() -> float: return .999
+	# Rare cards: two levels in one pick, never on the guided picks, never past the cap.
+	g.rnd = zero
+	g.rank = 1
+	g.stock = 1
+	g.mode = "play"
+	g.choose()
+	expect("the guided first picks are never rare", g.mode == "pick" and g.rares.is_empty())
+	g.mode = "play"
+	g.rank = 6
+	g.stock = 1
+	g.choose()
+	var two: Array = g.choices.filter(func(k: int) -> bool: return g.LIMIT[k] - g.levels[k] >= 2)
+	expect("a low roll makes every card with two levels left rare", two.size() > 0 and g.rares == two)
+	var k: int = two[0]
+	var l0: int = g.levels[k]
+	g.take(k)
+	expect("a rare card gives two levels", g.levels[k] == l0 + 2)
+	g.levels[0] = g.LIMIT[0] - 1
+	g.choices = [0]
+	g.roll_rares()
+	expect("a card one level from its cap is never rare", g.rares.is_empty())
+	g.rnd = one
+	g.choices = [1, 3, 9]
+	g.roll_rares()
+	expect("a high roll keeps cards normal", g.rares.is_empty())
+	g.levels.fill(0)
+	g.run_kit = {}
+	var cap0: int = g.cap
+	g.choices = [18]
+	g.rares = [18]
+	g.mode = "pick"
+	g.stock = 1
+	g.take(18)
+	expect("rare greed costs both its hearts", g.levels[18] == 2 and g.cap == cap0 - 2)
+	g.cap = cap0
+	g.hp = cap0
+	g.levels[18] = 0
+	var rare_line := true
+	for j in g.LIMIT.size():
+		if g.LIMIT[j] >= 2:
+			var st: Array = g._rare_stats(j)
+			g.levels[j] += 1
+			var after: Array = g._aug_stats(j)
+			g.levels[j] -= 1
+			rare_line = rare_line and st.size() > 0 and g.levels[j] == 0 and st[0][2] == after[0][2] and st[0][2] != g._aug_stats(j)[0][2]
+	expect("a rare card shows the values two levels on", rare_line)
+	# Evolutions
+	g.levels.fill(0)
+	g.evolved = []
+	expect("no evolution without its pair at the top", g.evolve_ready().is_empty())
+	g.levels[1] = g.LIMIT[1]
+	expect("a maxed augment alone does not evolve", g.evolve_ready().is_empty())
+	g.levels[2] = 1
+	expect("a maxed augment with its partner can evolve", g.evolve_ready() == [0])
+	g.rnd = zero
+	g.mode = "play"
+	g.rank = 10
+	g.stock = 1
+	g.choose()
+	expect("the evolution takes the top card", g.mode == "pick" and g.choices[0] == g.EVO and not g.rares.has(g.EVO))
+	g.rerolls = 1
+	g.reroll()
+	expect("a reroll keeps the evolution", g.choices[0] == g.EVO and g.choices.size() == 3)
+	var area0: float = g.area()
+	var star0: int = g.star_damage()
+	g.take(g.EVO)
+	expect("taking it evolves once", g.evolved == [0] and g.evolve_ready().is_empty() and g.mode == "play")
+	expect("supernova: a wider blast and more damage, as the card says", is_equal_approx(g.area(), area0 * g.NOVA_AREA) and g.star_damage() == star0 + g.NOVA_DAMAGE)
+	g.evolved = []
+	var shown: Array = g._evo_stats(0)
+	g.evolved = [0]
+	expect("the supernova card shows the real numbers", shown[0][2] == str(roundi(g.area())) and shown[1][2] == str(g.star_damage()))
+	var evo_cards := true
+	for i in g.EVOLVE.size():
+		var e: Array = g.EVOLVE[i]
+		evo_cards = evo_cards and g.PAIRS.any(func(p: Array) -> bool: return p.has(e[0]) and p.has(e[1])) and g.LIMIT[e[0]] > 0
+		evo_cards = evo_cards and g.EVO_LINES[i] != "" and g._evo_stats(i).size() == 2 and g._evo_stats(i).all(func(st: Array) -> bool: return st[2] != "")
+	expect("six evolutions, each from a real pair, with a line and numbers", g.EVOLVE.size() == 6 and evo_cards)
+	# Meteor shower doubles the stars, overdrive the combo engine.
+	g.levels[3] = 5
+	var cap_stars: int = g.star_cap()
+	g.evolved = [1]
+	expect("meteor shower doubles the stars a dash may send", g.star_cap() == 2 * cap_stars and g._evo_stats(1)[1][2] == "%d발" % g.star_cap())
+	g.levels[20] = 2
+	g.evolved = [5]
+	g.combo = {"n": 9, "left": 1.0}
+	var fast: int = g.combo_bonus()
+	g.combo = {"n": 30, "left": 1.0}
+	var top: int = g.combo_bonus()
+	g.evolved = []
+	var slow: int = g.combo_bonus()
+	expect("overdrive: a point every three combo, up to six", fast == 3 and top == 6 and slow == 4)
+	g.combo = {}
+	g.levels.fill(0)
+	# Fireworks that pop again
+	for chain in [false, true]:
+		g.foes.clear()
+		g.levels[16] = 2
+		g.evolved = [4] if chain else []
+		var a := _foe(g, 100, 400, 1)
+		var b := _foe(g, 170, 400, 1)
+		var c := _foe(g, 235, 400, 1)
+		a.h = 0
+		g._dash_kill(a)
+		expect("fireworks %s the next one in line" % ("chain to" if chain else "stop before"), b.h <= 0 and (c.h <= 0) == chain)
+	# Lightning on every hit
+	g.foes.clear()
+	g.levels.fill(0)
+	g.levels[15] = 1
+	g.evolved = [3]
+	var hit := _foe(g, 200, 400, 9)
+	var near_one := _foe(g, 280, 400, 9)
+	g._arc(hit)
+	expect("the storm sends lightning from a hit that does not kill", hit.h == 9 and near_one.h < 9)
+	g.foes.clear()
+	g.evolved = []
+	g.levels.fill(0)
+	drop(g)
+	# Start boons
+	clear()
+	put(SAVE, "{\"plays\":3}")
+	g = fresh()
+	g.go_ready()
+	g.begin_run()
+	var offered: Array = g.choices.duplicate()
+	expect("a normal run opens on three different start boons", g.mode == "pick" and offered.size() == 3 and offered.all(func(b: int) -> bool: return g.BOONS.has(b)) and offered[0] != offered[1] and offered[1] != offered[2] and offered[0] != offered[2])
+	expect("each boon has a title and a line", offered.all(func(b: int) -> bool: return g.boon_title(b) != "" and g.boon_line(b) != ""))
+	g.take(offered[0])
+	expect("picking one starts the fight and keeps it for the run", g.mode == "play" and g.boon() == offered[0])
+	var kinds := {}
+	for b: int in g.BOONS:
+		g.give_up()
+		g.go_home()
+		g.go_ready()
+		g.begin_run()
+		g.choices = [b]
+		g.boon_aug = 15
+		var cap1: int = g.cap
+		var rr: int = g.rerolls
+		g.take(b)
+		g.gold_part = 0
+		var bank1: int = g.bank
+		g.pay(10)
+		var xp1: float = g.xp
+		g.xp = 0
+		g.gems.clear()
+		var gem := Core.Gem.new(g.p.x, g.p.y)
+		gem.v = 1
+		gem.at = g.time - 1
+		g.gems.append(gem)
+		g.collect()
+		match b:
+			g.BOON_AUG: kinds[b] = g.levels[15] == 1 and g.perks.has(15)
+			g.BOON_HEART: kinds[b] = g.cap == cap1 + 1 and g.hp == g.cap
+			g.BOON_GOLD: kinds[b] = g.bank - bank1 == 13
+			g.BOON_XP: kinds[b] = is_equal_approx(g.xp, 1.25)
+			g.BOON_REROLL: kinds[b] = g.rerolls == rr + g.BOON_REROLLS
+			g.BOON_RARE: kinds[b] = g.rare_chance() == g.RARE_BOON_CHANCE
+		if b != g.BOON_GOLD and g.bank - bank1 != 10:
+			kinds[b] = false
+	expect("every boon does what its card says %s" % str(kinds), kinds.size() == 6 and kinds.values().all(func(v: bool) -> bool: return v))
+	g.give_up()
+	g.go_home()
+	g.start({})
+	expect("a run started without the ready screen has no boon", g.mode == "play" and g.boon() == 0 and g.rare_chance() == g.RARE_CHANCE)
+	drop(g)
+	clear()
+	g = fresh()
+	g.go_ready()
+	g.begin_run()
+	expect("the very first run skips the boons", g.mode == "play" and g.plays == 1)
+	drop(g)
+	clear()

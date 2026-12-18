@@ -738,3 +738,23 @@ func _landing() -> void:
 	for j in 6:
 		glint(at.x + r * cos(j * PI / 3), at.y + r * sin(j * PI / 3), 7 * (1 - u), GOLD)
 	pen.restore()
+
+
+## The dump truck's pile: toy blocks that drop in, lose the top one for every stopped shot and sink when time is up.
+const PILE_SPOTS := [[-35.0, 4.0], [35.0, 4.0], [0.0, 32.0]]
+const PILE_INK := [["#ffd45c", "#d98f2b"], ["#7fd0ff", "#3f86c4"], ["#ff8f7e", "#c9534a"]]
+
+
+func draw_piles() -> void:
+	for o in piles:
+		pen.save()
+		pen.alpha = (.35 if drag else 1.0) * clampf(o.t / .3, 0, 1)
+		pen.oval(o.x, o.y + 20, 48, 14, "#10282355")
+		for i in o.n:
+			# Each block falls a little after the one before it.
+			var fall := clampf((o.age - i * .06) / .16, 0, 1)
+			var x: float = o.x + PILE_SPOTS[i][0]
+			var y: float = o.y + PILE_SPOTS[i][1] - 34 * (1 - fall * fall)
+			block(x, y, 22, PILE_INK[i][0], PILE_INK[i][1])
+			pen.disc(x, y - 1, 4, "#ffffff55")
+		pen.restore()

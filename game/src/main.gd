@@ -147,7 +147,7 @@ func _go_back() -> void:
 		"shop": _cancel_buy() if buying >= 0 else close_shop()
 		"capsule": capsule_back()
 		"title": title_back()
-		"profile": go_home()
+		"profile", "workshop": go_home()
 		"board": close_board()
 		"ready", "lost", "daily", "feats", "missions": go_home()
 		"home": get_tree().quit()
@@ -268,6 +268,7 @@ func paint() -> void:
 		"capsule": capsule_ui()
 		"title": title_ui()
 		"profile": profile_ui()
+		"workshop": workshop_ui()
 		"board": board_ui()
 		"pause", "lost": camp_menu()
 		_: _fight(guide)
@@ -1414,6 +1415,7 @@ func _fight(guide: Array[Seg]) -> void:
 			for i in fan:
 				_shot_lane(e, (e.fan if e.fan_set else e.angle) + TAU * i / fan if e.guard else e.angle + (i - (fan - 1) / 2.0) * .29, 148)
 	_draw_shots()
+	draw_piles()
 	if first and not drag:
 		pen.box(14, 101, 392, 598, 20, "#10231827")
 		pen.dash = 3
@@ -1600,7 +1602,7 @@ func _hud(route: Array[Seg]) -> void:
 	# The banner dims the field, but notes between waves stay bright on top of it.
 	if rest > 0 and not drag and mode == "rest":
 		wave_banner()
-	if first and not drag:
+	if first and not drag and mode != "pick":
 		first_guide()
 	if msg.size() and msg.end > clock and not drag:
 		var top := 167.0 if chief else 109.0

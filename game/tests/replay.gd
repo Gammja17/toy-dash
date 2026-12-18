@@ -84,6 +84,9 @@ func _auto(i: int) -> void:
 	if m == 0:
 		if mode == "pick" and ui_time - reveal > .5 and choices.size():
 			var n := (i / 26) % choices.size()
+			# Start boons: an upgrade to start with, else a heart, else the first.
+			if BOONS.has(choices[0]):
+				n = maxi(0, choices.find(BOON_AUG) if choices.has(BOON_AUG) else choices.find(BOON_HEART))
 			var at := card_spot(n, choices.size()) + Vector2(86, 113) if choices[0] >= 0 else Vector2(210, 344 + 116 * n)
 			_down = [at.x, at.y]
 		elif mode == "revive":
