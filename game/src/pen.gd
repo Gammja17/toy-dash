@@ -690,25 +690,63 @@ func quads(points: PackedVector2Array, uvs: PackedVector2Array, colors: PackedCo
 	RenderingServer.canvas_item_add_triangle_array(_ci, _quad_index[n], points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
 
 
+## Glyphs are drawn from a few raster sizes in screen pixels, scaled to the size asked for. The font keeps a set of
+## texture pages for every raster size it meets, at least 256² each (512² from 33 px, 1024² from 65 px), so sizes made
+## by scaling, puffs and fit() used to pile up: 38 sizes and 17.6 MB after a long run on a PC, 57 sizes and 47 MB at a
+## phone's sharpness. A raster is never more than a step (about 1.18 times) bigger than the screen size.
+const RUNGS: Array[int] = [10, 12, 14, 16, 19, 22, 26, 31, 37, 44, 52, 62]
+## Widths are measured at this rung, which small text is drawn at anyway.
+const MEASURE := 16
+## Text bigger than the last rung on screen comes from this copy of the font: one distance field atlas for every size.
+var big: Font
+
+
+## A copy of a font, and of its fallbacks, drawn from multichannel signed distance fields.
+static func msdf_of(source: FontFile) -> FontFile:
+	var out := FontFile.new()
+	out.data = source.data
+	out.multichannel_signed_distance_field = true
+	out.msdf_pixel_range = 8
+	out.msdf_size = 48
+	var backs: Array[Font] = []
+	for back in source.fallbacks:
+		if back is FontFile:
+			backs.append(msdf_of(back))
+	out.fallbacks = backs
+	return out
+
+
+## The raster size for text px screen pixels tall: the smallest rung at least that big, or 4% under it.
+static func rung(px: float) -> int:
+	for r in RUNGS:
+		if r * 1.04 >= px:
+			return r
+	return RUNGS[-1]
+
+
 func measure(t: String, n: float) -> float:
-	return font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x * n / 64
+	return font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, MEASURE).x * n / MEASURE
 
 
 func text(t: String, x: float, y: float, n: float, color: Variant = "#fff9ea", align := "center") -> void:
 	if t.is_empty() or n <= 0:
 		return
-	var size := roundi(n)
+	var px := n * _xf.get_scale().x * sharp
+	var face := font
+	var size := rung(px)
+	if big and px > RUNGS[-1] * 1.04:
+		face = big
+		size = maxi(1, roundi(n))
+	# Font units are scaled to n, so the raster (size pixels, oversampling 1) lands on about px screen pixels.
 	var k := n / size
-	var wide := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * k
+	var wide := face.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * k
 	var left := x - wide / 2 if align == "center" else x - wide if align == "right" else x
-	# Keep the glyph cache small: raster detail moves in half steps.
-	var detail := clampf(ceilf(_xf.get_scale().x * sharp * k * 2) / 2, .5, 8)
 	save()
 	translate(left, y + n * MIDDLE)
 	if absf(k - 1) > .001:
 		scale(k, k)
 	_sync()
-	font.draw_string(_ci, Vector2.ZERO, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, tone(color), TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, detail)
+	face.draw_string(_ci, Vector2.ZERO, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, tone(color), TextServer.JUSTIFICATION_NONE, TextServer.DIRECTION_AUTO, TextServer.ORIENTATION_HORIZONTAL, 1.0)
 	restore()
 
 

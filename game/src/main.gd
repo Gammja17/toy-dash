@@ -186,6 +186,10 @@ const FIGHT_MODES := ["play", "rest", "pick", "dying", "revive", "pause", "lost"
 
 ## Reads one waiting picture while nothing is fighting. On the web this waits for more.pck.
 ## In the rest it first lets go of what the fight is done with (art.gd release_for), and back in the lobby of the run's.
+## Text the fight and its pick screens draw big. A new distance field glyph takes about 2 ms on a PC.
+const BIG_GLYPHS := ["01234", "56789", "COMB", "WAVE", "연타킬", "강화선택", "보물하나", "고르기"]
+
+
 func warm_step() -> void:
 	warm_frame = Engine.get_process_frames()
 	if not more_ready or mode in ["play", "dying"]:
@@ -226,6 +230,9 @@ func warm_step() -> void:
 		warm_list.append("cards:")
 		var rail: String = RAIL_SHEETS[index_for(1)]
 		warm_list += ["rail:" + rail, "props/rail_%s#ink" % rail, "props/rail_" + rail]
+		# What the fight writes big (combo, hit count, wave banner, pick titles) comes from distance fields made here.
+		for part: String in BIG_GLYPHS:
+			warm_list.append("glyphs:" + part)
 	if warm_list.is_empty():
 		return
 	var job: String = warm_list.pop_front()
@@ -256,6 +263,8 @@ func warm_step() -> void:
 				card_icons = load("res://art/ui/cards/icons.webp")
 		"tg":
 			tg_sheet(id)
+		"glyphs":
+			pen.big.get_string_size(id, HORIZONTAL_ALIGNMENT_LEFT, -1, 48)
 		_:
 			toon_look(job)
 

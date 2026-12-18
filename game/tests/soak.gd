@@ -28,6 +28,9 @@ var _pause_at := 0
 var _home_at := 0
 var _top_n := 0
 var _top_dump := ""
+## sharp=2.6 on the command line draws text as sharp as a phone of that many screen pixels per game pixel.
+var _sharp := 0.0
+var _msdf := 0
 
 
 func _ready() -> void:
@@ -35,9 +38,31 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() and args[0].is_valid_int():
 		_last = int(args[0])
+	for a: String in args:
+		if a.begins_with("sharp="):
+			_sharp = float(a.trim_prefix("sharp="))
+			pen.sharp = _sharp
 	for book: String in BOOKS:
 		if book in self:
 			_keys[book] = (get(book) as Dictionary).keys()
+
+
+func _place() -> void:
+	super()
+	if _sharp > 0:
+		pen.sharp = _sharp
+
+
+## Glyphs in the distance field atlas of the big text font, if there is one.
+func _msdf_glyphs() -> int:
+	var f := pen.get("big") as FontFile
+	if not f:
+		return 0
+	var n := 0
+	for c in f.get_cache_count():
+		for size: Vector2i in f.get_size_cache_list(c):
+			n += f.get_glyph_list(c, size).size()
+	return n
 
 
 func _mb() -> float:
@@ -86,6 +111,10 @@ func _process(_delta: float) -> void:
 	warm_step()
 	var work := (Time.get_ticks_usec() - t0) / 1000.0
 	var reads := _new_reads()
+	var made := _msdf_glyphs() - _msdf
+	if made > 0:
+		_msdf += made
+		print("   MSDF wave %d %s +%d glyphs (%d), frame work %.1f ms" % [room, was_mode if was_mode == mode else was_mode + ">" + mode, made, _msdf, (Time.get_ticks_usec() - t0) / 1000.0])
 	var at := was_mode if was_mode == mode else was_mode + ">" + mode
 	if reads.size():
 		(_play_loads if at == "play" else _rest_loads).append_array(reads.map(func(r: String) -> String: return "%s[%s %.0fms]" % [r, at, work]))
@@ -106,6 +135,7 @@ func _process(_delta: float) -> void:
 	if room != _wave:
 		_report()
 		_wave = room
+		print("   FONTS at start of wave %d: %s" % [room, _fonts()])
 		if room == 31:
 			print(_dump("start of wave 31"))
 	# A pause in the middle of a late wave: the pause screen reads the menu toy, the fight lets it go again.
@@ -217,18 +247,26 @@ func _fonts() -> String:
 	var pages := 0
 	var sizes := 0
 	var mips := 0
-	for f: Font in [pen.font] + Array(pen.font.fallbacks):
+	var list := []
+	var faces: Array = [pen.font] + Array(pen.font.fallbacks)
+	if pen.get("big"):
+		faces += [pen.big] + Array(pen.big.fallbacks)
+	for f: Font in faces:
 		var file := f as FontFile
 		if not file:
 			continue
 		for c in file.get_cache_count():
 			for size: Vector2i in file.get_size_cache_list(c):
 				sizes += 1
-				for i in file.get_texture_count(c, size):
+				var n := file.get_texture_count(c, size)
+				var dims := []
+				for i in n:
 					var img := file.get_texture_image(c, size, i)
 					pages += 1
 					bytes += img.get_data_size()
-	return "%.1f MB in %d pages over %d sizes" % [bytes / 1e6, pages, sizes]
+					dims.append("%dx%d" % [img.get_width(), img.get_height()])
+				list.append("%s%d:%dg:%s" % ["" if f == pen.font else "m" if f == pen.get("big") else "f", size.x, file.get_glyph_list(c, size).size(), ",".join(dims)])
+	return "%.1f MB in %d pages over %d sizes [%s]" % [bytes / 1e6, pages, sizes, " ".join(list)]
 
 
 func _art_paths(dir: String) -> Array:

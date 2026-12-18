@@ -689,6 +689,7 @@ func _ready() -> void:
 	_relics()
 	_twists()
 	_polish()
+	_twist_result()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -3221,3 +3222,40 @@ func _twists() -> void:
 	drop(g)
 	drop(plain)
 	clear()
+
+
+## The result lists the twists of the chapters a run reached, beside the relics. Keeping the list draws nothing.
+func _twist_result() -> void:
+	clear()
+	var g := fresh()
+	g.start({})
+	g.first = false
+	expect("a run starts with no twists to list", g.twist_log.is_empty() and g.run_twists().is_empty())
+	g.room = 5
+	g.foes.clear()
+	g.portals.clear()
+	var rolls: int = g.rolls
+	g.rest_now()
+	var t2: int = g.twist
+	expect("the deal is logged with its chapter, with the one draw it always took", g.rolls == rolls + 1 and g.twist_log == [[2, t2]])
+	expect("a twist dealt in the boss rest is not listed before its chapter", g.run_twists().is_empty())
+	g.room = 6
+	expect("it is listed once its chapter is reached", g.run_twists() == [t2])
+	g.rest_now()
+	expect("a rest inside the chapter adds nothing", g.twist_log.size() == 1)
+	g.room = 10
+	g.rest_now()
+	g.room = 11
+	expect("two chapters, two twists, in order", g.run_twists() == [t2, g.twist] and g.twist != t2)
+	g.relics = [1, 5]
+	g.score = 4321
+	g.give_up()
+	g.frame(.016)
+	g.frame(.4)
+	expect("the result draws them beside the relics", g.mode == "lost")
+	g.relics = []
+	g.frame(.016)
+	expect("and alone, named", g.mode == "lost")
+	g.start({})
+	expect("a new run clears the list", g.twist_log.is_empty())
+	drop(g)

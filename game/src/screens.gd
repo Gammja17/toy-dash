@@ -2451,14 +2451,15 @@ func result_flow() -> Array:
 	var row := end + 8
 	if run_mastery.size():
 		end = row + MASTERY_ROW
-	if evolved.size() or relics.size():
+	if evolved.size() or relics.size() or run_twists().size():
 		end += (22.0 if not today.size() else 17.0) + 12
 	return [c, end, maxf(0, (290 - (end - 272)) / 2 - 10), row]
 
 
 func _result() -> void:
 	var today: Dictionary = run_kit.get("daily", {})
-	var kept := evolved.size() > 0 or relics.size() > 0
+	var seen := run_twists()
+	var kept := evolved.size() > 0 or relics.size() > 0 or seen.size() > 0
 	var flow := result_flow()
 	var c: float = flow[0]
 	var end: float = flow[1]
@@ -2507,19 +2508,26 @@ func _result() -> void:
 		_mastery_result(flow[3] + dy)
 	# A long column pushes the buttons below down a little.
 	var low := clampf(end + dy - 554, 0, 40)
-	# Evolutions and this run's relics share one line: the evolution names, or else 보물, then the relic icons.
+	# Evolutions, this run's relics and its chapter twists share one line: the evolution names, or else 보물 (or the
+	# twist names when there is nothing else), then the relic icons, then the twist icons.
 	if kept:
 		var ty := end - 12 + dy
-		var label := "진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])) if evolved.size() else "보물"
-		var trove := 22.0 * relics.size() + (8.0 if relics.size() else 0.0)
+		var label := "진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])) if evolved.size() else "보물" if relics.size() else "  ".join(seen.map(func(i: int) -> String: return TWISTS[i][1]))
+		# A long run packs its badges closer and smaller.
+		var step := minf(22.0, 300.0 / maxf(1, relics.size() + seen.size()))
+		var r := minf(10.0, step / 2 - .5)
+		var trove := step * (relics.size() + seen.size()) + (8.0 if relics.size() else 0.0) + (8.0 if seen.size() else 0.0)
 		# Names that would shrink past reading are counted instead.
-		if pen.measure(label, 15) * .8 > 380 - trove:
+		if evolved.size() and pen.measure(label, 15) * .8 > 380 - trove:
 			label = "진화 %d" % evolved.size()
 		var tw := minf(pen.measure(label, 15), 380 - trove)
 		var x0 := 210 - (tw + trove) / 2
-		fit(label, x0 + tw / 2, ty, 15, tw, "#ffb35c" if evolved.size() else TIERS[4], "center")
+		fit(label, x0 + tw / 2, ty, 15, tw, "#ffb35c" if evolved.size() else TIERS[4] if relics.size() else ICE, "center")
 		for i in relics.size():
-			relic_badge(relics[i], x0 + tw + 19 + i * 22, ty, 10)
+			relic_badge(relics[i], x0 + tw + 19 + i * step, ty, r)
+		var tx := x0 + tw + 19 + relics.size() * step + (8.0 if relics.size() else 0.0)
+		for i in seen.size():
+			twist_badge(seen[i], tx + i * step, ty, r)
 	icon_button(70, 558 + low, "retry", again, "한 번 더", 280, true)
 	# With coins for a workshop talent, a way there sits beside home and ranking.
 	var shop := talent_ready()
@@ -3176,3 +3184,31 @@ func twist_line(y: float) -> void:
 	twist_icon(i, x + 20, y + 15, 26)
 	pen.text(label, x + 38, y + 15.5, 15, GOLD, "left")
 	fit(line, x + 48 + nw, y + 15.5, 14, lw, CREAM, "left")
+
+
+## [chapter, twist] for every twist dealt this run, for the result screen. start() sets twist_ch to 0 before its deal.
+var twist_log: Array = []
+
+
+func deal_twist(n: int) -> void:
+	if twist_ch == 0:
+		twist_log.clear()
+	super(n)
+	if twist >= 0 and (twist_log.is_empty() or twist_log[-1][0] != twist_ch):
+		twist_log.append([twist_ch, twist])
+
+
+## The twists of the chapters this run reached, in order.
+func run_twists() -> Array:
+	var out := []
+	for pair: Array in twist_log:
+		if pair[0] <= chapter_of(room):
+			out.append(pair[1])
+	return out
+
+
+## A twist the run went through, small: its icon on a dark disc with a mint rim, beside the relic badges.
+func twist_badge(i: int, x: float, y: float, r: float) -> void:
+	pen.disc(x, y, r, "#0d1f23")
+	pen.ring(x, y, r, ICE, 1.5)
+	twist_icon(i, x, y, r * 1.55)

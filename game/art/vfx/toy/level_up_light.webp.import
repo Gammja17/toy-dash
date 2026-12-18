@@ -15,7 +15,7 @@ dest_files=["res://.godot/imported/level_up_light.webp-436784b47f3525f1c04f3ce9d
 
 [params]
 
-compress/mode=1
+compress/mode=0
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.8

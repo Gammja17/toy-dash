@@ -105,6 +105,7 @@ func load_art() -> void:
 	var isle: FontFile = load("res://fonts/GongGothicBold.woff")
 	isle.fallbacks = [load("res://fonts/flash.woff")]
 	pen.font = isle
+	pen.big = Pen.msdf_of(isle)
 
 
 static func fade(color: String, a: float) -> Color:

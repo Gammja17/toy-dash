@@ -15,7 +15,7 @@ dest_files=["res://.godot/imported/shot_ball_light.webp-57f79238f834b39a956836e4
 
 [params]
 
-compress/mode=1
+compress/mode=0
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.8
