@@ -71,6 +71,9 @@ func _fetch_pack(name: String, tries: int, done: Callable, failed: Callable) -> 
 	fetch.download_file = file
 	# It reads one piece a frame, 64 KB unless told otherwise, which made 16 MB take minutes on a slow phone.
 	fetch.download_chunk_size = 1 << 22
+	# GitHub Pages sends the file gzipped and the browser already unpacks it; unpacking it again failed every time,
+	# so the fight never got its pictures on the live site.
+	fetch.accept_gzip = false
 	add_child(fetch)
 	# The progress bar follows the downloads a run can wait for.
 	if name != "show.pck":
