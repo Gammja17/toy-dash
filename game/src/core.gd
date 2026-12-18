@@ -592,6 +592,12 @@ const MASTERY_SKILL := [["벽에 튕기면 타격 +1 피해 더", "벽에 튕기
 var mastery: Array = [0, 0, 0, 0, 0, 0, 0, 0]
 ## This run's mastery once it ended: hero, XP gained, XP before and after, when the result showed it.
 var run_mastery: Dictionary = {}
+## First-time hints (saved as "hints"): which ones were shown, and which workshop levels and shop items the player
+## has already looked at, so the home buttons only get a dot for something new.
+const HINT_IDS := ["boon", "rare", "evo", "treasure", "twist", "star", "work", "level"]
+var hints_seen: Array = []
+var work_seen: Array = []
+var shop_seen: Array = []
 ## From this wave, every eighth ordinary enemy wears a crown.
 const ELITE_FROM := 8
 const FAST_ELITE := 1.5
@@ -1339,6 +1345,9 @@ func load_save() -> void:
 	stars = []
 	stars.resize(CHAPTERS)
 	stars.fill(0)
+	hints_seen = []
+	work_seen = []
+	shop_seen = []
 	var v: Variant = read_json(save_path)
 	if not v is Dictionary:
 		return
@@ -1392,6 +1401,13 @@ func load_save() -> void:
 		mastery.append(mini(whole(v.mastery.get(c[1])), MASTERY_NEED[-1]) if v.get("mastery") is Dictionary else 0)
 	if not trails_owned.has(trail_style):
 		trail_style = 0
+	if v.get("hints") is Dictionary:
+		hints_seen = save_names(v.hints.get("seen")).filter(func(id: String) -> bool: return HINT_IDS.has(id))
+		work_seen = save_names(v.hints.get("work"))
+		shop_seen = save_names(v.hints.get("shop"))
+	else:
+		# A save from before the dots: heroes already owned are not news.
+		shop_seen = owned.filter(func(i: int) -> bool: return i > 0).map(func(i: int) -> String: return "h%d" % i)
 	if v.get("missions") is Dictionary:
 		mission_day = whole(v.missions.get("day"))
 		for i in 3:
@@ -1414,6 +1430,28 @@ func load_save() -> void:
 ## A count from a save file. Anything broken reads as 0.
 static func whole(n: Variant) -> int:
 	return int(n) if (n is float or n is int) and n >= 0 and n < 9e15 and n == floorf(n) else 0
+
+
+## Short names from a save list, each once. Anything else, and anything past 80, is dropped.
+static func save_names(list: Variant) -> Array:
+	var out := []
+	if list is Array:
+		for v in list:
+			if v is String and v.length() <= 16 and not out.has(v) and out.size() < 80:
+				out.append(v)
+	return out
+
+
+func hint_data() -> Dictionary:
+	return {"seen": hints_seen, "work": work_seen, "shop": shop_seen}
+
+
+## Writes only the hint lists into the save on disk, so marking a hint mid-run never saves the run itself.
+func keep_hints() -> void:
+	var v: Variant = read_json(save_path)
+	var data: Dictionary = v if v is Dictionary else {}
+	data.hints = hint_data()
+	write_json(save_path, data)
 
 
 ## What a file holds, or null when it is missing or broken.
@@ -1466,6 +1504,7 @@ func save() -> void:
 	for i in CAST.size():
 		data.mastery[CAST[i][1]] = mastery[i]
 	data.stars = stars
+	data.hints = hint_data()
 	if mission_day > 0:
 		data.missions = {"day": mission_day, "got": mission_got, "paid": mission_paid}
 	if daily_day > 0:

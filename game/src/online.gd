@@ -215,6 +215,17 @@ static func merge(mine: Dictionary, theirs: Dictionary, theirs_newer: bool, firs
 			if v is float or v is int:
 				lv[k] = maxf(float(lv.get(k, 0)) if lv.get(k) is float or lv.get(k) is int else 0.0, float(v))
 		out.talents = lv
+	# Hints shown and items looked at stay seen on both sides.
+	if other.get("hints") is Dictionary:
+		var h: Dictionary = out.get("hints") if out.get("hints") is Dictionary else {}
+		for k in other.hints:
+			if other.hints[k] is Array:
+				var list: Array = h.get(k) if h.get(k) is Array else []
+				for v in other.hints[k]:
+					if not list.has(v):
+						list.append(v)
+				h[k] = list
+		out.hints = h
 	if other.get("capsule") is Dictionary and out.get("capsule") is Dictionary:
 		var d: Variant = other.capsule.get("draws")
 		if d is float or d is int:

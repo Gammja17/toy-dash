@@ -1091,6 +1091,7 @@ func take(k: int) -> void:
 		chime([659, 880, 1175], .06, .04)
 	elif up > 1:
 		note("희귀  %s  Lv.%d" % [AUGMENTS[k], levels[k]], "#c39bff")
+		chime([988, 1319], .05, .03)
 	else:
 		note("%s  Lv.%d" % [AUGMENTS[k], levels[k]], ICE)
 	if stock:

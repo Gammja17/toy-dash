@@ -238,6 +238,8 @@ func home_ui() -> void:
 		pen.alpha = 1
 	_profile_switch()
 	icon_button(20, 756, "bag", open_shop, "상점", 112)
+	if unseen(shop_keys(0) + shop_keys(1), shop_seen):
+		new_dot(124, 760)
 	icon_button(140, 756, "calendar", open_daily, "오늘의 도전", 140)
 	if not daily_paid:
 		# Today's prize is still waiting.
@@ -961,6 +963,7 @@ func workshop_ui() -> void:
 	coin_text(74, 39)
 	pen.text("공방", 210, 104, 36, WHITE)
 	pen.text("한 번 사면 모든 판에 계속 적용돼요", 210, 142, 16, CREAM)
+	look(work_keys(), work_seen)
 	for i in TALENTS.size():
 		_talent_row(i, 170 + i * 94)
 	fit(workshop_note, 210, 752, 17, 380, GEAR_RED if workshop_bad else GOLD, "center")
@@ -977,11 +980,13 @@ func _workshop_switch() -> void:
 	icon(5, 0, 0, CREAM)
 	pen.restore()
 	pen.text("공방", 49, 498, 16, WHITE)
-	if talent_ready():
-		pen.disc(74, 428, 7, "#ff6b5e")
-		pen.ring(74, 428, 7, "#0b2420", 2)
+	# The dot shows only for a level that came within reach since the last visit.
+	if unseen(work_keys(), work_seen):
+		new_dot(74, 428)
 	pen.restore()
 	button(16, 422, 66, 92, open_workshop)
+	if talent_ready() and hint_up("work", 6.0):
+		hint_box("코인이 충분해요! 공방에서 강해져요", 450, 0, Vector2(85, 468))
 
 
 # Hero mastery (MASTERY_* in core.gd): level badges, the XP bar and what the next level gives
@@ -1091,6 +1096,8 @@ func _mastery_up(m: Dictionary) -> void:
 	panel_box(210 - pw / 2, 111, pw, 30, 15, "#1d4a3fe6", GOLD, 1.5)
 	fit(line, 210, 126, 15, pw - 26, WHITE, "center")
 	pen.restore()
+	if hint_up("level"):
+		hint_box("영웅마다 Lv이 올라요. Lv 5와 10엔 스킬 강화", 147)
 
 
 # Character shop
@@ -1156,6 +1163,11 @@ func shop_ui() -> void:
 	coin_text(74, 39)
 	_board_tab(22, "캐릭터", shop_tab == 0, _shop_show.bind(0), 117, 80)
 	_board_tab(108, "꼬리", shop_tab == 1, _shop_show.bind(1), 117, 80)
+	# The other tab gets a dot for what is new there; the open one counts as seen.
+	var other := 1 - shop_tab
+	if unseen(shop_keys(other), shop_seen):
+		new_dot(96 + 86 * other, 121)
+	look(shop_keys(shop_tab), shop_seen)
 	_board_tab(194, "뽑기", false, open_capsule, 117, 80)
 	if shop_tab == 1:
 		_trail_shop()
@@ -2660,6 +2672,8 @@ func _boon_ui(t: float) -> void:
 		pen.restore()
 		if u > .7:
 			button(34, y, 352, 106, _pick.bind(k, 75.0, y + 50), "card", i)
+	if hint_up("boon"):
+		hint_box("이번 판에만 힘이 돼요. 하나 골라요", 652)
 
 
 ## A card's colour, for old and new augments alike.
@@ -2804,6 +2818,10 @@ func pick_ui() -> void:
 		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 688, 15, CREAM)
 	if can_reroll() and t > .3:
 		icon_button(120, 708, "retry", reroll, "다시 뽑기  %d번" % rerolls, 180)
+	if choices.any(func(k: int) -> bool: return k >= EVO) and hint_up("evo"):
+		hint_box("최대 강화와 짝이 만나면 진화해요", 772)
+	elif rares.size() and hint_up("rare"):
+		hint_box("희귀 카드는 한 번에 2단계 올라요", 772)
 
 
 # Relics
@@ -2867,6 +2885,8 @@ func _relic_ui(t: float) -> void:
 		if u > .7:
 			button(at.x, at.y, CARD_W, CARD_H, _pick.bind(k, at.x + 86, at.y + 68), "card", i)
 	pen.text("이번 판 끝까지 남아요", 210, 688, 15, CREAM)
+	if hint_up("treasure"):
+		hint_box("빨간 줄은 대가예요. 보고 골라요", 708)
 
 
 ## The same three panels, holding the boss's chests.
@@ -2966,6 +2986,7 @@ func wave_banner() -> void:
 	var turn := twist_for(wave) if wave % CHAPTER_WAVES == 1 and not danger else -1
 	if turn >= 0:
 		twist_card(turn, 66)
+		twist_sound(wave)
 	# The first wave past the old best: the result's gold tag, with a small hop as the banner comes in.
 	if record_wave(wave):
 		var ty := (146.0 if danger or turn >= 0 else 84.0) - 6 * absf(sin(minf(t * 6, 1) * PI))
@@ -3098,6 +3119,7 @@ func _chapter_result(y: float) -> void:
 
 ## A short note over the fight when a star lights for the first time. Only the picture: time runs on.
 func star_toast() -> void:
+	_fight_hint()
 	while star_notes.size() and ui_time - star_notes[0].at >= STAR_NOTE_TIME:
 		star_notes.pop_front()
 	if star_notes.is_empty() or drag:
@@ -3212,3 +3234,119 @@ func twist_badge(i: int, x: float, y: float, r: float) -> void:
 	pen.disc(x, y, r, "#0d1f23")
 	pen.ring(x, y, r, ICE, 1.5)
 	twist_icon(i, x, y, r * 1.55)
+
+
+# First-time hints (HINT_IDS in core.gd, saved as "hints")
+
+## Seconds a hint stays, counted only while it is on screen.
+const HINT_TIME := 4.5
+## The hint showing now: its id, the seconds it has been drawn, the last time it was, and how long it stays.
+var hint_on := {}
+## The wave whose twist banner last played its call, and when.
+var twist_heard := {"wave": 0, "at": -99.0}
+
+
+## Whether hint id is drawn now. The first call ever starts it, marks it seen in the save and plays a soft note.
+## Its time runs only while it is drawn, so a hint hidden by aiming waits. Drawing only: no rule, clock or rnd.
+func hint_up(id: String, hold := HINT_TIME) -> bool:
+	if hint_on.get("id") == id:
+		hint_on.shown += minf(maxf(0, ui_time - hint_on.last), .1)
+		hint_on.last = ui_time
+		return hint_on.shown < hint_on.hold
+	if hints_seen.has(id):
+		return false
+	# One at a time: another hint still on screen goes first.
+	if hint_on.size() and hint_on.shown < hint_on.hold and ui_time - hint_on.last < .3:
+		return false
+	hint_on = {"id": id, "shown": 0.0, "last": ui_time, "hold": hold}
+	hints_seen.append(id)
+	keep_hints()
+	pluck(1319, .16, .02, "sine", .12)
+	return true
+
+
+## A hint in the first-run guide's look: a dark-green box, a gold "!" and one short white line. Centred on cx, or
+## with a small arrow on its left pointing at tip.
+func hint_box(t: String, y: float, cx := W / 2, tip := Vector2.ZERO) -> void:
+	var u: float = hint_on.get("shown", 0.0)
+	var hold: float = hint_on.get("hold", HINT_TIME)
+	var w := minf(pen.measure(t, 15) + 56, 404)
+	var x := tip.x + 9 if tip != Vector2.ZERO else cx - w / 2
+	pen.save()
+	pen.alpha *= clampf(minf(u / .2, (hold - u) / .4), 0, 1)
+	pen.translate(0, 8 * (1 - smooth(clampf(u / .25, 0, 1))))
+	if tip != Vector2.ZERO:
+		pen.poly([tip.x, tip.y, x + 1, y + 9, x + 1, y + 27], "#10291ee6")
+	pen.box(x, y, w, 36, 12, "#10291ee6", "#ffffff2e", 1)
+	pen.disc(x + 20, y + 18, 10, GOLD)
+	pen.text("!", x + 20, y + 18.5, 15, "#26221c")
+	fit(t, x + 36, y + 18.5, 15, w - 48, WHITE, "left")
+	pen.restore()
+
+
+## Hints over the fight, under the fence: the chapter twist as its banner first comes up, and the first star.
+func _fight_hint() -> void:
+	if first or drag or mode == "pick":
+		return
+	# In the rest, only once the banner is up: the arena may still be moving to the next field before it.
+	var turn := twist_now() >= 0 or mode == "rest" and rest > 0 and rest <= REST_TIME and (room + 1) % CHAPTER_WAVES == 1 and twist_for(room + 1) >= 0
+	var lit: bool = star_notes.size() and ui_time >= float(star_notes[0].at) or hint_on.get("id") == "star"
+	if turn and hint_up("twist", 5.0):
+		hint_box("챕터마다 바뀌어요. 멈춤 화면에 다시 보여요", 692)
+	elif lit and hint_up("star"):
+		hint_box("챕터마다 별 3개! 별마다 +%d 코인" % STAR_GOLD, 692)
+
+
+## A short low-high call as a chapter twist's banner comes up, after the rest's own chime.
+func twist_sound(wave: int) -> void:
+	if twist_heard.wave != wave or ui_time - twist_heard.at > 30:
+		sample("spell_02", .07, 1.25, .1, "twist", 0, .3)
+		pluck(392, .3, .032, "triangle", .32)
+		pluck(587, .36, .03, "triangle", .44)
+	twist_heard = {"wave": wave, "at": ui_time}
+
+
+## Workshop levels that can be bought now, as "charge2".
+func work_keys() -> Array:
+	var out := []
+	for i in TALENTS.size():
+		var price := talent_price(i)
+		if price and bank >= price:
+			out.append("%s%d" % [TALENTS[i][0], talents[i] + 1])
+	return out
+
+
+## What is worth a look in the shop: heroes owned or affordable (tab 0), trails affordable (tab 1).
+func shop_keys(tab: int) -> Array:
+	var out := []
+	if tab == 0:
+		for i in range(1, CAST.size()):
+			if owned.has(i) or not Capsule.HEROES.has(i) and bank >= CAST[i][2]:
+				out.append("h%d" % i)
+	else:
+		for i in TRAILS.size():
+			if not trails_owned.has(i) and bank >= TRAILS[i][1]:
+				out.append("t%d" % i)
+	return out
+
+
+## Whether keys holds one not looked at yet.
+static func unseen(keys: Array, seen: Array) -> bool:
+	return keys.any(func(k: String) -> bool: return not seen.has(k))
+
+
+## Marks keys as looked at. The save is written only when one is new.
+func look(keys: Array, seen: Array) -> void:
+	var grew := false
+	for k: String in keys:
+		if not seen.has(k):
+			seen.append(k)
+			grew = true
+	if grew:
+		keep_hints()
+
+
+## The red dot of a home button with something new behind it.
+func new_dot(x: float, y: float) -> void:
+	pen.disc(x, y, 7, "#ff6b5e")
+	pen.ring(x, y, 7, "#0b2420", 2)

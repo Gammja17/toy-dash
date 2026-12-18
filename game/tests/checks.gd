@@ -691,6 +691,7 @@ func _ready() -> void:
 	_polish()
 	_twist_result()
 	_qa()
+	_hints()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -3361,4 +3362,177 @@ func _qa() -> void:
 	expect("a cloud merge keeps each workshop talent at its higher level", merged.talents.heart == 2 and merged.talents.xp == 3 and merged.talents.reach == 1 and merged.bank == 40)
 	merged = online.merge({"talents": {"charge": 4}}, {"bank": 5}, true, false)
 	expect("and a side without talents keeps the other side's", merged.talents.charge == 4)
+
+
+## Frames of dt seconds, enough for a hint on screen to run out.
+func _wait(g: Node2D, n: int, dt := .1) -> void:
+	for i in n:
+		g.frame(dt)
+
+
+## A pick screen of these cards over a quiet run.
+func _pick_of(g: Node2D, cards: Array, rare: Array = []) -> void:
+	g.back = "play"
+	g.mode = "pick"
+	g.choices = cards
+	g.rares = rare
+	g.reveal = g.ui_time - 1
+	g.frame(.016)
+
+
+## First-time hints: each shows once per save and only draws, the save field round-trips, old and broken saves read
+## safely, the dots on the workshop and shop buttons, and the replay bot walks through a hint.
+func _hints() -> void:
+	clear()
+	var old := "{\"bank\":500,\"owned\":[0,1,3],\"hero\":0,\"best\":6,\"high\":900,\"plays\":1}"
+	put(SAVE, old)
+	var g := fresh()
+	expect("an old save has seen no hint", g.hints_seen.is_empty() and g.work_seen.is_empty() and g.bank == 500)
+	expect("and the heroes it owns are not news", g.shop_seen == ["h1", "h3"])
+	# Hints only draw: the same boon pick with and without its hint keeps rules, clock and taps alike.
+	g.begin_run()
+	g.frame(.016)
+	expect("the start boons show their hint", g.hint_on.get("id") == "boon" and g.hints_seen == ["boon"] and g.mode == "pick")
+	var with_hint := [g.rolls, g.clock, g.choices.duplicate(), g.buttons.size(), g.mode, g.time]
+	var file: Variant = g.read_json(SAVE)
+	expect("the hint is in the save at once", file.hints.seen == ["boon"] and file.plays == 2)
+	drop(g)
+	put(SAVE, old.replace("}", ",\"hints\":{\"seen\":[\"boon\"]}}"))
+	g = fresh()
+	g.begin_run()
+	g.frame(.016)
+	expect("a hint seen before stays away", g.hint_on.is_empty() and g.hints_seen == ["boon"])
+	expect("with or without a hint the rules, clock and taps match", [g.rolls, g.clock, g.choices.duplicate(), g.buttons.size(), g.mode, g.time] == with_hint)
+	drop(g)
+	# The replay bot picks through a boon screen with its hint up.
+	put(SAVE, old)
+	g = fresh()
+	g.begin_run()
+	for i in 100:
+		g._auto(i)
+		g.frame(.016)
+	expect("the bot is never held by a hint", g.hints_seen.has("boon") and g.mode == "play")
+	drop(g)
+	# Card picks: rare, evolution (first when both are up), relics. One hint at a time.
+	g = _at(8)
+	_pick_of(g, [1, 2, 3], [1])
+	expect("the first rare card shows its hint", g.hint_on.get("id") == "rare")
+	_pick_of(g, [g.EVO, 2, 3], [2])
+	expect("a new hint waits for the one on screen", g.hint_on.get("id") == "rare" and not g.hints_seen.has("evo"))
+	_wait(g, 50)
+	_pick_of(g, [g.EVO, 2, 3], [2])
+	expect("then the evolution card shows its own", g.hint_on.get("id") == "evo")
+	_wait(g, 50)
+	_pick_of(g, [g.RELIC, g.RELIC + 1, g.RELIC + 2])
+	expect("the first relic pick points at the cost line", g.hint_on.get("id") == "treasure")
+	_wait(g, 50)
+	_pick_of(g, [1, 2, 3], [1])
+	expect("a hint that ran out does not come back", g.hint_on.get("id") == "treasure" and g.hint_on.shown >= g.HINT_TIME)
+	# A hint's time runs only while it is drawn.
+	g.hint_on = {}
+	g.hints_seen.erase("rare")
+	_pick_of(g, [1, 2, 3], [1])
+	g.mode = "play"
+	_wait(g, 30)
+	_pick_of(g, [1, 2, 3], [1])
+	expect("time off screen does not count", g.hint_on.get("id") == "rare" and g.hint_on.shown < 1.0)
+	drop(g)
+	# The twist banner and the fight under a twist.
+	g = _twist_at("gold", 6)
+	g.room = 5
+	g.mode = "rest"
+	g.rest = 1.0
+	g.frame(.016)
+	expect("the twist banner plays its call once and shows the hint", g.twist_heard.wave == 6 and g.hint_on.get("id") == "twist")
+	var heard: float = g.twist_heard.at
+	g.frame(.016)
+	expect("while it stays up the call is not played again", g.twist_heard.wave == 6 and g.twist_heard.at > heard)
+	_wait(g, 60)
+	expect("the twist hint keeps to its time", g.hint_on.shown >= 5.0)
+	drop(g)
+	# The first star.
+	g = _at(3)
+	g.mode = "play"
+	g.spawn_left = 1
+	g.spawn_timer = 9.0
+	g.earn_star(1, 2)
+	g.frame(.016)
+	expect("the first star shows its hint", g.hint_on.get("id") == "star" and g.star_notes.size() == 1)
+	g.earn_star(1, 0)
+	g.hint_on = {}
+	g.frame(.016)
+	expect("the next star does not", g.hint_on.is_empty())
+	drop(g)
+	# Hero mastery: the first level-up on the result.
+	g = _at(3)
+	g.mastery[g.hero] = 50
+	g.give_up()
+	_wait(g, 25)
+	expect("the first mastery level shows its hint", g.mode == "lost" and g.hint_on.get("id") == "level" and g.mastery_level() == 2)
+	drop(g)
+	# The workshop: a hint the first time a level is in reach, and a dot only for a level not looked at.
+	g = fresh()
+	g.go_home()
+	g.frame(.016)
+	expect("the workshop hint shows once coins are enough", g.hint_on.get("id") == "work" and g.talent_ready())
+	expect("the workshop has news", g.unseen(g.work_keys(), g.work_seen))
+	g.open_workshop()
+	g.frame(.016)
+	expect("a visit makes it old news", not g.unseen(g.work_keys(), g.work_seen) and g.work_seen.has("coin1"))
+	g.ui_time += 1
+	g.buy_talent(3)
+	expect("a new level in reach is news again", g.unseen(g.work_keys(), g.work_seen) and not g.work_seen.has("coin2"))
+	g.bank = 0
+	expect("no dot without coins", not g.unseen(g.work_keys(), g.work_seen))
+	g.bank = 500
+	g.save()
+	# The shop: heroes on one tab, trails on the other.
+	g.go_home()
+	g.frame(.016)
+	expect("the shop has news: two heroes and the trails", g.unseen(g.shop_keys(0), g.shop_seen) and g.unseen(g.shop_keys(1), g.shop_seen))
+	g.shop_tab = 0
+	g.open_shop()
+	g.frame(.016)
+	expect("the hero tab seen, the trail tab still new", not g.unseen(g.shop_keys(0), g.shop_seen) and g.unseen(g.shop_keys(1), g.shop_seen))
+	g._shop_show(1)
+	g.frame(.016)
+	expect("then nothing new in the shop", not g.unseen(g.shop_keys(0) + g.shop_keys(1), g.shop_seen))
+	g.owned.append(2)
+	expect("a hero from the capsule is news", g.unseen(g.shop_keys(0), g.shop_seen))
+	g.owned.erase(2)
+	drop(g)
+	# Every hint once per save: all eight seen, kept through a restart, and none starts again.
+	g = fresh()
+	expect("all eight hints were seen once", g.hints_seen.size() == 8 and g.HINT_IDS.all(func(id: String) -> bool: return g.hints_seen.count(id) == 1))
+	expect("the looked-at lists survive a restart", g.work_seen.has("coin1") and g.shop_seen.has("t1") and g.shop_seen.has("h5"))
+	expect("no hint starts again", g.HINT_IDS.all(func(id: String) -> bool: return not g.hint_up(id)) and g.hint_on.is_empty())
+	# A hint writes only its lists: the run in memory is not saved with it.
+	g.bank = 4321
+	g.hints_seen.erase("star")
+	g.hint_up("star")
+	file = g.read_json(SAVE)
+	expect("a hint saves its lists and nothing else", file.bank == 500 and file.hints.seen.has("star"))
+	g.save()
+	file = g.read_json(SAVE)
+	expect("a full save keeps them too", file.bank == 4321 and file.hints.seen.size() == 8 and file.hints.work.has("coin1"))
+	drop(g)
+	# Broken hint fields.
+	put(SAVE, "{\"owned\":[0,4],\"hints\":{\"seen\":[5,\"boon\",\"nope\",\"boon\",null],\"work\":\"x\",\"shop\":[null,\"h3\",3.5,\"h3\"]}}")
+	g = fresh()
+	expect("broken hint lists read safely", g.hints_seen == ["boon"] and g.work_seen.is_empty() and g.shop_seen == ["h3"])
+	drop(g)
+	put(SAVE, "{\"owned\":[0,4],\"hints\":\"x\"}")
+	g = fresh()
+	expect("a broken hints field reads like an old save", g.hints_seen.is_empty() and g.shop_seen == ["h4"])
+	drop(g)
+	var long := []
+	for i in 200:
+		long.append("k%d" % i)
+	put(SAVE, JSON.stringify({"hints": {"seen": ["star"], "work": long, "shop": ["a".repeat(40)]}}))
+	g = fresh()
+	expect("long or huge lists are cut", g.work_seen.size() == 80 and g.shop_seen.is_empty() and g.hints_seen == ["star"])
+	drop(g)
+	# Cloud merge keeps what either side has seen.
+	var m: Dictionary = load("res://src/online.gd").merge({"hints": {"seen": ["boon"], "shop": ["h1"]}}, {"hints": {"seen": ["star", "boon"], "work": ["coin1"]}, "bank": 3}, true, false)
+	expect("a merge keeps hints seen on either side", m.hints.seen.size() == 2 and m.hints.seen.has("boon") and m.hints.seen.has("star") and m.hints.shop == ["h1"] and m.hints.work == ["coin1"])
 	clear()
