@@ -199,6 +199,14 @@ static func merge(mine: Dictionary, theirs: Dictionary, theirs_newer: bool, firs
 				lit.append(0)
 			lit[i] = _bits(lit[i]) | _bits(other.stars[i])
 		out.stars = lit
+	# Hero mastery only grows, so each hero keeps the larger XP.
+	if other.get("mastery") is Dictionary:
+		var xp: Dictionary = out.get("mastery") if out.get("mastery") is Dictionary else {}
+		for k in other.mastery:
+			var v: Variant = other.mastery[k]
+			if v is float or v is int:
+				xp[k] = maxf(float(xp.get(k, 0)) if xp.get(k) is float or xp.get(k) is int else 0.0, float(v))
+		out.mastery = xp
 	if other.get("capsule") is Dictionary and out.get("capsule") is Dictionary:
 		var d: Variant = other.capsule.get("draws")
 		if d is float or d is int:

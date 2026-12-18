@@ -592,6 +592,8 @@ func _ready() -> void:
 	expect("and only once", g.bank == 7 + g.DAILY_PRIZE)
 	g.score = 500
 	g.give_up()
+	# The hero mastery gift of the run end comes on top.
+	var gift: int = g.run_mastery.coins
 	expect("a daily run stays off the main board", g.board_list().is_empty() and g.board_list(20800).size() == 1 and g.daily_best == 500)
 	g.again()
 	expect("retry plays the challenge again", g.run_kit.has("daily") and g.room == d.start)
@@ -599,7 +601,7 @@ func _ready() -> void:
 	g = fresh()
 	g.day_now = func() -> int: return 20800
 	g.daily_today()
-	expect("today's record survives a restart", g.daily_paid and g.daily_best == 500 and g.bank == 7 + g.DAILY_PRIZE)
+	expect("today's record survives a restart", g.daily_paid and g.daily_best == 500 and g.bank == 7 + g.DAILY_PRIZE + gift)
 	g.day_now = func() -> int: return 20801
 	g.daily_today()
 	expect("a new day opens a new prize", not g.daily_paid and g.daily_best == 0)
@@ -680,6 +682,7 @@ func _ready() -> void:
 	_fence()
 	_workshop()
 	_heroes()
+	_mastery()
 	_builds()
 	_chapters()
 	_bosses()
@@ -1709,6 +1712,218 @@ func _heroes() -> void:
 	g._land()
 	expect("other heroes leave no pile", g.piles.is_empty())
 	drop(g)
+
+
+## Hero mastery: XP from runs, levels, one-time gifts, the skill boosts at 5 and 10, the save and the cloud merge.
+func _mastery() -> void:
+	clear()
+	put(SAVE, "{\"bank\":100,\"owned\":[0,4,5],\"hero\":4,\"heroes\":[3,0,0,0,5]}")
+	var g := fresh()
+	expect("an old save starts every hero at level 1 with no boost", g.mastery == [0, 0, 0, 0, 0, 0, 0, 0] and g.mastery_level() == 1 and g.skill_boost() == 0)
+	expect("so every skill keeps its plain numbers", g.stomp_r() == g.STOMP_R and g.trunk_r() == g.TRUNK_R and g.trunk_hit() == g.TRUNK_HIT and g.volley() == g.VOLLEY
+		and g.pile_blocks() == g.PILE_BLOCKS and g.pile_stay() == g.PILE_STAY and g.bear_every() == 20 and g.zap_reach() == 170.0 and g.zap_count() == 2
+		and g.refill_hit(4) and not g.refill_hit(8) and not g.refill_hit(3) and g.bank_bonus() == 0)
+	var lv := [0, 59, 60, 149, 150, 449, 450, 2249, 2250, 99999].map(func(n: int) -> int: return Core.mastery_level_of(n))
+	expect("levels 1 to 10 at growing thresholds", lv == [1, 1, 2, 2, 3, 4, 5, 9, 10, 10])
+	var steps := []
+	for i in range(1, Core.MASTERY_NEED.size()):
+		steps.append(Core.MASTERY_NEED[i] - Core.MASTERY_NEED[i - 1])
+	expect("each level needs more than the last", range(1, steps.size()).all(func(i: int) -> bool: return steps[i] > steps[i - 1]))
+	expect("gifts at most levels, the boost at 5 and 10", range(2, 11).filter(func(l: int) -> bool: return Core.MASTERY_COINS[l] + Core.MASTERY_DIA[l] > 0).size() == 7
+		and Core.MASTERY_COINS[5] + Core.MASTERY_DIA[5] + Core.MASTERY_COINS[10] + Core.MASTERY_DIA[10] == 0 and Core.MASTERY_SKILL.size() == Core.CAST.size())
+	# XP: 10 a wave reached, 1 per 10 kills, 5 a star goal.
+	g.mastery[4] = 100
+	g.begin_run()
+	g.first = false
+	g.room = 7
+	g.kills = 64
+	g.run_stars = [[1, 0, true]]
+	expect("a run earns XP from waves, kills and stars", g.mastery_gain() == 70 + 6 + 5)
+	var bank0: int = g.bank
+	var dia0: int = g.dia
+	g.give_up()
+	expect("the run end adds it to the hero and pays the level 3 gift", g.mastery[4] == 181 and g.mastery_level(4) == 3 and g.bank == bank0 + 40 and g.dia == dia0
+		and g.run_mastery.xp == 81 and g.run_mastery.from == 100 and g.run_mastery.to == 181)
+	g.mastery_award()
+	g.give_up()
+	expect("a second end of the same run pays nothing more", g.mastery[4] == 181 and g.bank == bank0 + 40)
+	g.ui_time += 3
+	g.frame(.016)
+	expect("the result draws the row and the level-up line", g.mode == "lost" and g.run_mastery.has("up_at"))
+	# A run with no new level pays nothing; skipping levels pays each gift once.
+	g.begin_run()
+	expect("a new run clears the last one's row", g.run_mastery.is_empty())
+	g.first = false
+	g.room = 1
+	g.kills = 0
+	bank0 = g.bank
+	g.give_up()
+	expect("XP without a new level pays nothing", g.mastery[4] == 191 and g.bank == bank0)
+	g.hero = 5
+	g.begin_run()
+	g.first = false
+	g.room = 30
+	g.kills = 0
+	bank0 = g.bank
+	dia0 = g.dia
+	g.give_up()
+	expect("three levels at once pay three gifts", g.mastery[5] == 300 and g.mastery_level(5) == 4 and g.bank == bank0 + 70 and g.dia == dia0 + 5)
+	g.begin_run()
+	g.revived = false
+	g.bank = 9999
+	g.demise = {"why": "x", "t": 0.0}
+	g.end_death()
+	expect("a death that can still revive gives no XP yet", g.mode == "revive" and g.run_mastery.is_empty() and g.mastery[5] == 300)
+	g.room = 2
+	g.first = false
+	g.give_up()
+	expect("giving up then does", g.mastery[5] == 320)
+	g.mastery[5] = 2240
+	g.begin_run()
+	g.first = false
+	g.room = 5
+	g.revived = true
+	g.end_death()
+	expect("the last death gives XP too, capped at the top", g.mode == "lost" and g.mastery[5] == 2250 and g.mastery_level(5) == 10)
+	# A daily run counts only the waves it played.
+	g.begin_run()
+	g.first = false
+	g.run_kit = {"daily": {"start": 11}}
+	g.room = 13
+	g.kills = 25
+	expect("a daily run counts the waves it played", g.mastery_gain() == 30 + 2)
+	g.run_kit = {}
+	g.first = true
+	expect("a run that never dashed earns nothing", g.mastery_gain() == 0)
+	g.save()
+	drop(g)
+	g = fresh()
+	var saved: Variant = g.read_json(SAVE)
+	expect("mastery survives a restart, keyed by hero id", g.mastery[4] == 191 and g.mastery[5] == 2250 and saved.mastery.dino == 191 and saved.mastery.elephant == 2250 and saved.mastery.duck == 0)
+	drop(g)
+	put(SAVE, "{\"mastery\":{\"duck\":-5,\"bear\":\"x\",\"plane\":1.5,\"robot\":1e30,\"dino\":99999,\"truck\":70,\"zzz\":3}}")
+	g = fresh()
+	expect("broken mastery values read safely", g.mastery == [0, 0, 0, 0, 2250, 0, 0, 70])
+	drop(g)
+	put(SAVE, "{\"bank\":5,\"mastery\":[1,2]}")
+	g = fresh()
+	expect("a mastery that is not a table reads as none", g.mastery == [0, 0, 0, 0, 0, 0, 0, 0] and g.bank == 5)
+	drop(g)
+	# The cloud keeps the larger XP of each hero.
+	var online: Script = load("res://src/online.gd")
+	var m: Dictionary = online.merge({"mastery": {"dino": 300, "duck": 50}}, {"mastery": {"dino": 100, "truck": 70, "duck": "x"}}, true, false)
+	expect("the cloud merge takes each hero's larger XP", m.mastery.dino == 300 and m.mastery.duck == 50 and m.mastery.truck == 70)
+	m = online.merge({"mastery": {"dino": 300}}, {"bank": 5}, false, false)
+	var n: Dictionary = online.merge({"bank": 5}, {"mastery": {"dino": 300}}, false, false)
+	expect("and keeps one side's mastery when the other has none", m.mastery.dino == 300 and n.mastery.dino == 300)
+	# The boosts: each hero's own skill grows at 5 and again at 10.
+	g = _hero_at(4)
+	var near := _foe(g, 210, 600, 3)
+	near.x = 210 + g.STOMP_R + near.r + 4
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	expect("a foe just past the plain stomp is left alone", near.h == 3)
+	g.mastery[4] = 450
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	expect("the dinosaur's stomp reaches 15% further at level 5", near.h == 2 and is_equal_approx(g.stomp_r(), g.STOMP_R * 1.15))
+	g.mastery[4] = 2250
+	expect("and 30% at 10", is_equal_approx(g.stomp_r(), g.STOMP_R * 1.3))
+	g.mastery[5] = 2250
+	g.mastery[4] = 0
+	expect("another hero's mastery does not count", g.stomp_r() == g.STOMP_R)
+	drop(g)
+	g = _hero_at(5)
+	g.mastery[5] = 450
+	expect("the elephant's shockwave reaches 15% further at 5", is_equal_approx(g.trunk_r(), g.TRUNK_R * 1.15) and g.trunk_hit() == g.TRUNK_HIT)
+	g.mastery[5] = 2250
+	near = _foe(g, 270, 600, 4)
+	g.inv = 0
+	g.hurt(false, "x", near)
+	g._hero_step(.016)
+	expect("and hits for one more at 10", near.h == 4 - g.TRUNK_HIT - 1)
+	drop(g)
+	g = _hero_at(6)
+	_foe(g, 210, 300, 9)
+	g.mastery[6] = 450
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("the soldier fires 2 at level 5", g.shots.size() == 2)
+	g.shots.clear()
+	g.mastery[6] = 2250
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("and 3 at 10", g.shots.size() == 3)
+	drop(g)
+	g = _hero_at(7)
+	g.mastery[7] = 450
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("the dump truck's pile has 4 blocks at 5", g.piles[-1].n == 4 and g.piles[-1].t == g.PILE_STAY)
+	g.mastery[7] = 2250
+	g.dash = Core.Dash.new()
+	g._land()
+	expect("and stays 8 seconds at 10", g.piles[-1].n == 4 and g.piles[-1].t == 8.0)
+	drop(g)
+	g = _hero_at(3)
+	var hit := _foe(g, 100, 300, 3)
+	var far := _foe(g, 280, 300, 3)
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g.hero_hit(hit)
+	expect("the golem's lightning misses a foe 180 away", far.h == 3)
+	g.mastery[3] = 450
+	g.hero_hit(hit)
+	expect("but reaches it at level 5", far.h == 2)
+	g.mastery[3] = 2250
+	expect("and jumps to 3 at 10", g.zap_count() == 3)
+	drop(g)
+	g = _hero_at(1)
+	g.mastery[1] = 450
+	var bear5: int = g.bear_every()
+	g.mastery[1] = 2250
+	expect("the bear's heart comes every 18 kills at 5, 16 at 10", bear5 == 18 and g.bear_every() == 16)
+	drop(g)
+	g = _hero_at(2)
+	g.mastery[2] = 450
+	var plane5: Array = range(1, 10).filter(func(i: int) -> bool: return g.refill_hit(i))
+	g.mastery[2] = 2250
+	var plane10: Array = range(1, 10).filter(func(i: int) -> bool: return g.refill_hit(i))
+	expect("the plane's dash comes back on hit 4 and 8 at 5, 3 and 6 at 10", plane5 == [4, 8] and plane10 == [3, 6])
+	g.charges = 0
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 3
+	g.hero_hit(_foe(g, 300, 300, 3))
+	expect("and really refills", g.charges == 1)
+	drop(g)
+	g = _hero_at(0)
+	var e := _foe(g, 210, 300, 9)
+	e.angle = PI / 2
+	var s := _seg(210, 400, 210, 300)
+	s.banks = 1
+	var plain: int = g.direct_damage(e, s)
+	g.mastery[0] = 450
+	var five: int = g.direct_damage(e, s)
+	g.mastery[0] = 2250
+	var ten: int = g.direct_damage(e, s)
+	s.banks = 0
+	expect("the duck's hit after a wall gains 1 at 5 and 2 at 10, none without a wall", five == plain + 1 and ten == plain + 2 and g.direct_damage(e, s) == plain - 1)
+	drop(g)
+	# The screens draw.
+	g = fresh()
+	g.mastery[0] = 700
+	g.go_home()
+	g.frame(.016)
+	g.open_shop()
+	g.frame(.016)
+	expect("home and shop draw with mastery", g.mode == "shop" and g.mastery_next(0) == "다음 Lv 7   +80 코인" and g.mastery_held(0) == g.MASTERY_SKILL[0][0])
+	g.mastery[0] = 2250
+	g.frame(.016)
+	expect("a full hero says so", g.mastery_next(0) == "모든 보상을 받았어요")
+	drop(g)
+	clear()
 
 
 ## Rare cards, evolutions and the start boons.

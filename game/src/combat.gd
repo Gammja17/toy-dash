@@ -75,6 +75,7 @@ func start(kit := {}) -> void:
 	run_dia = 0
 	run_time = 0
 	run_stars = []
+	run_mastery = {}
 	chapter_from = -1.0
 	star_notes = []
 	levels.fill(0)
@@ -1244,6 +1245,8 @@ func end_death() -> void:
 	buttons = []
 	mode = "revive" if not revived and bank >= revive_cost() else "lost"
 	if mode == "lost":
+		mastery_award()
+		save()
 		board_submit()
 		online.log_event("run_end", {"wave": room, "score": score, "time": roundi(run_time), "cause": demise.get("why", "그만하기"), "hero": hero})
 
@@ -1285,6 +1288,7 @@ func revive() -> void:
 func give_up() -> void:
 	buttons = []
 	mode = "lost"
+	mastery_award()
 	save()
 	board_submit()
 	online.log_event("run_end", {"wave": room, "score": score, "time": roundi(run_time), "cause": demise.get("why", "그만하기"), "hero": hero})
@@ -1407,7 +1411,7 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		pay(GOLD_PRIZE)
 		note("황금 딱딱이  +%d 코인" % GOLD_PRIZE)
 		chime([988, 1318, 1568], .05, .03)
-	if power() == 1 and kills % 20 == 0:
+	if power() == 1 and kills % bear_every() == 0:
 		_item(e, 1, keep(Pt.new(e.x, e.y), ITEM_PAD))
 
 
@@ -1445,7 +1449,7 @@ func bash(e: Foe, s: Seg) -> void:
 
 ## The bat earns a dash on its fourth hit. The dragon's first hit arcs to two more foes.
 func hero_hit(e: Foe) -> void:
-	if power() == 0 and dash.contacts == 4 and charges < slots():
+	if power() == 0 and refill_hit(dash.contacts) and charges < slots():
 		charges += 1
 		charge_pulse = .16
 		if charges == slots():
@@ -1453,9 +1457,9 @@ func hero_hit(e: Foe) -> void:
 		note("%s   돌진 +1" % CAST[hero][0], ICE)
 		chime([659, 988], .05, .04)
 	if power() == 3 and dash.contacts == 1:
-		var close := foes.filter(func(o: Foe) -> bool: return o != e and o.h > 0 and span(o, e) < 170)
+		var close := foes.filter(func(o: Foe) -> bool: return o != e and o.h > 0 and span(o, e) < zap_reach())
 		close.sort_custom(func(a: Foe, b: Foe) -> bool: return span(a, e) < span(b, e))
-		for o: Foe in close.slice(0, 2):
+		for o: Foe in close.slice(0, zap_count()):
 			add_fx("bolt", e.x, e.y).to = Pt.new(o.x, o.y)
 			harm(o, 1, e)
 
@@ -2676,20 +2680,20 @@ func _land() -> void:
 		shake = maxf(shake, 7)
 		beep(120, 40, .25)
 		for e in foes:
-			if e.h > 0 and span(p, e) < STOMP_R + e.r:
+			if e.h > 0 and span(p, e) < stomp_r() + e.r:
 				harm(e, 1, p)
 				throw(e, p, STOMP_PUSH, STOMP_WAIT)
 		var thump := add_fx("ring", p.x, p.y)
 		thump.col = "#9fe36b"
-		thump.r = STOMP_R
+		thump.r = stomp_r()
 		act("dust", p.x, p.y)
 	# A soldier's dash that struck no one ends in a homing volley. The dump truck tips its blocks where it stops.
 	if power() == 6 and not dash.contacts:
-		shoot(VOLLEY)
+		shoot(volley())
 	if power() == 7:
 		var pile := Pile.new(p.x, p.y)
-		pile.n = PILE_BLOCKS
-		pile.t = PILE_STAY
+		pile.n = pile_blocks()
+		pile.t = pile_stay()
 		piles.append(pile)
 		if piles.size() > PILE_MAX:
 			piles.pop_front()
@@ -2904,12 +2908,12 @@ func _hero_step(dt: float) -> void:
 	shake = maxf(shake, 9)
 	beep(110, 38, .3)
 	for e in foes:
-		if e.h > 0 and span(at, e) < TRUNK_R + e.r:
-			harm(e, TRUNK_HIT, at)
+		if e.h > 0 and span(at, e) < trunk_r() + e.r:
+			harm(e, trunk_hit(), at)
 			throw(e, at, STOMP_PUSH, STOMP_WAIT)
-	shots = shots.filter(func(o: Shot) -> bool: return o.own or span(at, o) >= TRUNK_R)
-	act("ring", at.x, at.y, {"col": "#8fe0c8", "r": TRUNK_R})
-	act("ring", at.x, at.y, {"col": "#fffbe6", "r": TRUNK_R * .6, "delay": .08})
+	shots = shots.filter(func(o: Shot) -> bool: return o.own or span(at, o) >= trunk_r())
+	act("ring", at.x, at.y, {"col": "#8fe0c8", "r": trunk_r()})
+	act("ring", at.x, at.y, {"col": "#fffbe6", "r": trunk_r() * .6, "delay": .08})
 
 
 # Touch

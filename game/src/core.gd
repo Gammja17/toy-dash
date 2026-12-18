@@ -567,6 +567,31 @@ var best_pairs := 0
 var hero_best: Array = [0, 0, 0, 0, 0, 0, 0, 0]
 const HERO_GOAL := 10
 const HERO_PRIZE := 30
+## Hero mastery: each hero's own XP from its finished runs, levels 1 to 10. Saved as "mastery", keyed by the
+## hero's sprite id. Each level pays a small gift once; 5 and 10 grow the hero's own skill a little instead.
+## No XP keeps every rule exactly as it was. Nothing here draws from rnd.
+## The total XP each level starts at: level 1 at 0, level 10 at the last.
+const MASTERY_NEED := [0, 60, 150, 280, 450, 670, 950, 1300, 1730, 2250]
+## XP for each wave reached, one for this many kills, and for each star goal reached in the run.
+const MASTERY_WAVE := 10
+const MASTERY_KILLS := 10
+const MASTERY_STAR := 5
+## Gifts by the level reached: coins, diamonds. 5 and 10 give the skill boost.
+const MASTERY_COINS := [0, 0, 30, 40, 0, 0, 60, 80, 0, 100, 0]
+const MASTERY_DIA := [0, 0, 0, 0, 5, 0, 0, 0, 10, 0, 0]
+const MASTERY_UP := [5, 10]
+## What the boosts at level 5 and 10 do, by hero (CAST order). The numbers live in the skill functions below.
+const MASTERY_SKILL := [["벽에 튕기면 타격 +1 피해 더", "벽에 튕기면 타격 +2 피해 더"],
+	["적 18명마다 하트", "적 16명마다 하트"],
+	["8번 맞히면 돌진 +1 더", "3번, 6번 맞히면 돌진 +1"],
+	["번개 범위 +15%", "번개가 적 3명에게"],
+	["쿵 범위 +15%", "쿵 범위 +30%"],
+	["충격파 범위 +15%", "충격파 피해 +1"],
+	["유도탄 2발", "유도탄 3발"],
+	["블록 4개", "블록이 8초 남아요"]]
+var mastery: Array = [0, 0, 0, 0, 0, 0, 0, 0]
+## This run's mastery once it ended: hero, XP gained, XP before and after, when the result showed it.
+var run_mastery: Dictionary = {}
 ## From this wave, every eighth ordinary enemy wears a crown.
 const ELITE_FROM := 8
 const FAST_ELITE := 1.5
@@ -806,6 +831,103 @@ func talent(id: String) -> int:
 		if TALENTS[i][0] == id:
 			return talents[i]
 	return 0
+
+
+## The mastery level a total of XP stands at, 1 to 10.
+static func mastery_level_of(n: int) -> int:
+	var lv := 0
+	for need: int in MASTERY_NEED:
+		if n >= need:
+			lv += 1
+	return lv
+
+
+## A hero's mastery level; the chosen hero when none is given.
+func mastery_level(who := -1) -> int:
+	return mastery_level_of(mastery[hero if who < 0 else who])
+
+
+## The hero's own skill boost from mastery: 0, 1 from level 5, 2 at level 10.
+func skill_boost(who := -1) -> int:
+	var lv := mastery_level(who)
+	return 2 if lv >= MASTERY_UP[1] else 1 if lv >= MASTERY_UP[0] else 0
+
+
+## The skill numbers each hero's boost changes. With no boost each is the plain rule.
+func stomp_r() -> float:
+	return STOMP_R * (1 + .15 * skill_boost())
+
+
+func trunk_r() -> float:
+	return TRUNK_R * (1.15 if skill_boost() else 1.0)
+
+
+func trunk_hit() -> int:
+	return TRUNK_HIT + (1 if skill_boost() > 1 else 0)
+
+
+func volley() -> int:
+	return VOLLEY + skill_boost()
+
+
+func pile_blocks() -> int:
+	return PILE_BLOCKS + (1 if skill_boost() else 0)
+
+
+func pile_stay() -> float:
+	return PILE_STAY + (2.0 if skill_boost() > 1 else 0.0)
+
+
+## The bear drops a heart every this many kills.
+func bear_every() -> int:
+	return 20 - 2 * skill_boost()
+
+
+## The golem's first-hit lightning: reach and how many it jumps to.
+func zap_reach() -> float:
+	return 170.0 * (1.15 if skill_boost() else 1.0)
+
+
+func zap_count() -> int:
+	return 2 + (1 if skill_boost() > 1 else 0)
+
+
+## Whether the plane's hit number n in one dash earns a dash back: the 4th, then the 8th too, then the 3rd and 6th.
+func refill_hit(n: int) -> bool:
+	var every := 3 if skill_boost() > 1 else 4
+	return n == every or (skill_boost() > 0 and n == 2 * every)
+
+
+## Extra damage on the duck's hit after a wall.
+func bank_bonus() -> int:
+	return skill_boost()
+
+
+## Mastery XP this run earns: waves reached in it, kills and star goals.
+func mastery_gain() -> int:
+	if first:
+		return 0
+	var today: Dictionary = run_kit.get("daily", {})
+	var waves := room - (int(today.start) - 1 if today.size() else 0)
+	return maxi(0, waves) * MASTERY_WAVE + floori(kills / float(MASTERY_KILLS)) + run_stars.size() * MASTERY_STAR
+
+
+## Once a run ends: the hero's XP grows and each level reached pays its gift once. A second call does nothing.
+func mastery_award() -> void:
+	if run_mastery.size():
+		return
+	var before: int = mastery[hero]
+	var gain := mastery_gain()
+	var after := mini(before + gain, MASTERY_NEED[-1])
+	mastery[hero] = after
+	var coins := 0
+	var gems := 0
+	for lv in range(mastery_level_of(before) + 1, mastery_level_of(after) + 1):
+		coins += MASTERY_COINS[lv]
+		gems += MASTERY_DIA[lv]
+	bank += coins
+	dia += gems
+	run_mastery = {"who": hero, "xp": gain, "from": before, "to": after, "coins": coins, "dia": gems, "at": ui_time}
 
 
 ## Today's challenge rule in this run, or "" outside the challenge.
@@ -1184,6 +1306,9 @@ func load_save() -> void:
 	if v.get("heroes") is Array:
 		for i in mini(v.heroes.size(), hero_best.size()):
 			hero_best[i] = whole(v.heroes[i])
+	mastery = []
+	for c in CAST:
+		mastery.append(mini(whole(v.mastery.get(c[1])), MASTERY_NEED[-1]) if v.get("mastery") is Dictionary else 0)
 	if not trails_owned.has(trail_style):
 		trail_style = 0
 	if v.get("missions") is Dictionary:
@@ -1256,6 +1381,9 @@ func save() -> void:
 	data.trails = trails_owned
 	data.trail = trail_style
 	data.heroes = hero_best
+	data.mastery = {}
+	for i in CAST.size():
+		data.mastery[CAST[i][1]] = mastery[i]
 	data.stars = stars
 	if mission_day > 0:
 		data.missions = {"day": mission_day, "got": mission_got, "paid": mission_paid}

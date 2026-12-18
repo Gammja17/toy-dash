@@ -218,6 +218,7 @@ func home_ui() -> void:
 	pen.restore()
 	button(85, 300, 250, 250, open_shop)
 	pen.text(CAST[hero][0], 210, 566, 28, WHITE)
+	mastery_badge(210 + pen.measure(CAST[hero][0], 28) / 2 + 10, 567, mastery_level(), 14)
 	pen.text(CAST[hero][3], 210, 598, 16, CREAM)
 	chapter_row(626)
 	icon_button(50, 690, "play", go_ready, "탐험 시작", 320, true)
@@ -983,6 +984,115 @@ func _workshop_switch() -> void:
 	button(16, 422, 66, 92, open_workshop)
 
 
+# Hero mastery (MASTERY_* in core.gd): level badges, the XP bar and what the next level gives
+
+const MASTERY_ROW := 36.0
+
+
+## A gold badge "Lv n" from x, centred on y. Gives its width.
+func mastery_badge(x: float, y: float, lv: int, n := 14.0) -> float:
+	var t := "Lv %d" % lv
+	var w := pen.measure(t, n) + n
+	pen.box(x, y - n * .85, w, n * 1.7, n * .85, "#ffcb70")
+	pen.text(t, x + w / 2, y + 1, n, "#26221c")
+	return w
+
+
+func mastery_bar(x: float, y: float, w: float, h: float, k: float) -> void:
+	pen.box(x, y, w, h, h / 2, "#294940")
+	if k > 0:
+		pen.box(x, y, maxf(h, w * minf(k, 1)), h, h / 2, GOLD)
+
+
+## How far a total of XP is through its level, 0 to 1. Full at the top level.
+func mastery_part(n: float) -> float:
+	var lv := mastery_level_of(int(n))
+	if lv >= MASTERY_NEED.size():
+		return 1.0
+	return (n - MASTERY_NEED[lv - 1]) / float(MASTERY_NEED[lv] - MASTERY_NEED[lv - 1])
+
+
+## What reaching a level gives, short.
+func mastery_gift(who: int, lv: int) -> String:
+	if MASTERY_UP.has(lv):
+		return MASTERY_SKILL[who][MASTERY_UP.find(lv)]
+	return "다이아 +%d" % MASTERY_DIA[lv] if MASTERY_DIA[lv] else "+%d 코인" % MASTERY_COINS[lv]
+
+
+func mastery_next(who: int) -> String:
+	var lv := mastery_level(who)
+	return "모든 보상을 받았어요" if lv >= MASTERY_NEED.size() else "다음 Lv %d   %s" % [lv + 1, mastery_gift(who, lv + 1)]
+
+
+## The skill boosts a hero holds, as one line.
+func mastery_held(who: int) -> String:
+	var lv := mastery_level(who)
+	var bits := []
+	for k in MASTERY_UP.size():
+		if lv >= MASTERY_UP[k]:
+			bits.append(MASTERY_SKILL[who][k])
+	return "   ".join(bits)
+
+
+## The shop's panel under the cards: the chosen hero, its level, skill, boosts held, XP bar and the next gift.
+func _mastery_panel(y: float) -> void:
+	var held := mastery_held(hero)
+	var lv := mastery_level()
+	var top := lv >= MASTERY_NEED.size()
+	pen.box(17, y, 386, 146 if held else 124, 14, "#1c3933")
+	var name: String = CAST[hero][0]
+	pen.text(name, 33, y + 22, 16, ICE, "left")
+	mastery_badge(33 + pen.measure(name, 16) + 10, y + 22, lv, 13)
+	var at: int = mastery[hero]
+	pen.text("경험치 %d" % at if top else "경험치 %d / %d" % [at, MASTERY_NEED[lv]], 387, y + 22, 14, "#b0d4c4", "right")
+	fit(CAST[hero][3], 33, y + 48, 16, 354, WHITE)
+	var by := y + 66
+	if held:
+		fit(held, 33, y + 72, 15, 354, GOLD)
+		by += 22
+	mastery_bar(33, by, 354, 10, mastery_part(at))
+	fit(mastery_next(hero), 33, by + 32, 15, 354, ICE if top else CREAM)
+
+
+## The result's mastery row: the level badge, the bar filling with this run's XP and how much it was.
+func _mastery_result(y: float) -> void:
+	var m := run_mastery
+	var k := smooth((ui_time - float(m.at) - .5) / 1.3)
+	var n: float = lerpf(m.from, m.to, k)
+	var lv := mastery_level_of(int(n))
+	panel_box(19, y, 382, MASTERY_ROW, 14, "#0d1f23a6", "#ffffff22")
+	var w := mastery_badge(31, y + MASTERY_ROW / 2, lv, 14)
+	var label := "경험치 +%d" % m.xp
+	pen.text(label, 387, y + MASTERY_ROW / 2, 15, GOLD, "right")
+	var bx := 31 + w + 12
+	mastery_bar(bx, y + MASTERY_ROW / 2 - 5, 387 - pen.measure(label, 15) - 14 - bx, 10, mastery_part(n))
+	if lv > mastery_level_of(m.from):
+		_mastery_up(m)
+
+
+## The level-up line over the hero once the bar crosses: the level and what it gave.
+func _mastery_up(m: Dictionary) -> void:
+	var to := mastery_level_of(m.to)
+	if not m.has("up_at"):
+		m.up_at = ui_time
+		chime([523, 659, 784, 1046], .07, .045)
+	var bits := ["Lv %d 달성" % to]
+	if m.coins:
+		bits.append("+%d 코인" % m.coins)
+	if m.dia:
+		bits.append("다이아 +%d" % m.dia)
+	for k in MASTERY_UP.size():
+		if MASTERY_UP[k] > mastery_level_of(m.from) and MASTERY_UP[k] <= to:
+			bits.append(MASTERY_SKILL[m.who][k])
+	var line := "   ".join(bits)
+	var pw := minf(pen.measure(line, 15) + 34, 390)
+	pen.save()
+	pen.alpha = clampf((ui_time - float(m.up_at)) / .25, 0, 1)
+	panel_box(210 - pw / 2, 111, pw, 30, 15, "#1d4a3fe6", GOLD, 1.5)
+	fit(line, 210, 126, 15, pw - 26, WHITE, "center")
+	pen.restore()
+
+
 # Character shop
 
 func open_shop() -> void:
@@ -1059,6 +1169,8 @@ func shop_ui() -> void:
 		var held := down(x, y, 189, 103)
 		pen.box(x, y, 189, 103, 14, "#3d6759" if held else "#315b49" if on else "#1c3933", ICE if on else null, 2)
 		pedestal(CAST[i][1], x + 44, y + 60, held or on)
+		if have:
+			mastery_badge(x + 9, y + 17, mastery_level(i), 12)
 		fit(CAST[i][0], x + 88, y + 24, 19, 94, WHITE)
 		pen.text("돌진 %d회" % BASE_SLOTS[i], x + 88, y + 47, 13, "#b0d4c4", "left")
 		if hero_best[i]:
@@ -1073,10 +1185,8 @@ func shop_ui() -> void:
 		button(x, y, 189, 103, select.bind(i), "hero", i)
 	# The chosen hero's skill stays on screen under the cards, with its real numbers.
 	pen.text(toast, 210, 628, 15, GOLD)
-	pen.box(17, 646, 386, 62, 14, "#1c3933")
-	fit(CAST[hero][0], 33, 666, 15, 200, ICE)
-	fit(CAST[hero][3], 33, 690, 16, 354, WHITE)
-	not_stored(728, 13)
+	_mastery_panel(646)
+	not_stored(812, 13)
 	if buying < 0:
 		return
 	buttons = []
@@ -2334,9 +2444,13 @@ func result_flow() -> Array:
 	var end := c + 9
 	if not today.size():
 		end = c + 18 + 60
+	# The mastery row of a finished run sits under the chapter panel.
+	var row := end + 8
+	if run_mastery.size():
+		end = row + MASTERY_ROW
 	if evolved.size() or relics.size():
 		end += (22.0 if not today.size() else 17.0) + 12
-	return [c, end, maxf(0, (290 - (end - 272)) / 2 - 10)]
+	return [c, end, maxf(0, (290 - (end - 272)) / 2 - 10), row]
 
 
 func _result() -> void:
@@ -2386,6 +2500,10 @@ func _result() -> void:
 		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, c + dy, 15, GOLD)
 	if not today.size():
 		_chapter_result(c + 18 + dy)
+	if run_mastery.size():
+		_mastery_result(flow[3] + dy)
+	# A long column pushes the buttons below down a little.
+	var low := clampf(end + dy - 554, 0, 40)
 	# Evolutions and this run's relics share one line: the evolution names, or else 보물, then the relic icons.
 	if kept:
 		var ty := end - 12 + dy
@@ -2399,24 +2517,24 @@ func _result() -> void:
 		fit(label, x0 + tw / 2, ty, 15, tw, "#ffb35c" if evolved.size() else TIERS[4], "center")
 		for i in relics.size():
 			relic_badge(relics[i], x0 + tw + 19 + i * 22, ty, 10)
-	icon_button(70, 558, "retry", again, "한 번 더", 280, true)
+	icon_button(70, 558 + low, "retry", again, "한 번 더", 280, true)
 	# With coins for a workshop talent, a way there sits beside home and ranking.
 	var shop := talent_ready()
-	icon_button(90 if shop else 152, 622, "home", go_home)
-	icon_button(150 if shop else 220, 622, "rank", open_board)
+	icon_button(90 if shop else 152, 622 + low, "home", go_home)
+	icon_button(150 if shop else 220, 622 + low, "rank", open_board)
 	if shop:
-		icon_button(210, 622, 5, open_workshop, "공방", 120)
-		pen.disc(322, 626, 7, "#ff6b5e")
-		pen.ring(322, 626, 7, "#0b2420", 2)
+		icon_button(210, 622 + low, 5, open_workshop, "공방", 120)
+		pen.disc(322, 626 + low, 7, "#ff6b5e")
+		pen.ring(322, 626 + low, 7, "#0b2420", 2)
 	if at.size():
 		var tip := ""
 		if at.next.size():
 			tip = "%d위 %s까지 %d점" % [at.rank - 1, at.next.name, at.next.score - score + 1]
 		elif board_list(board_run.daily).size() > 1:
 			tip = "지금 1위예요. 자리를 지켜 보세요"
-		fit(tip, 210, 712, 18, 330, ICE, "center")
-	pen.text(feat_line(), 210, 688, 15, ICE if feats_ready() else CREAM)
-	pen.text("보유 %d 코인     다이아 %d" % [bank, dia], 210, 738, 18, GOLD)
+		fit(tip, 210, 712 + low, 18, 330, ICE, "center")
+	pen.text(feat_line(), 210, 688 + low, 15, ICE if feats_ready() else CREAM)
+	pen.text("보유 %d 코인     다이아 %d" % [bank, dia], 210, 738 + low, 18, GOLD)
 
 
 # Drawn over a frozen fight
