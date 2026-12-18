@@ -69,8 +69,14 @@ func down(x: float, y: float, w: float, h: float) -> bool:
 
 func pill(x: float, y: float, w: float, h: float, label: String, go: Callable, lit := true, kind := "normal") -> void:
 	var held := down(x, y, w, h)
-	pen.box(x, y, w, h, 12, ("#edac54" if held else "#ffcb70") if lit else "#41675b" if held else "#294940")
-	pen.text(label, x + w / 2, y + h / 2, (28 if h > 70 else 21) if lit else 18, "#26221c" if lit else WHITE)
+	if ui_skin == "toy":
+		# A rendered toy button that sinks a little while pressed.
+		var sink := 3.0 if held else 0.0
+		kit_bar("pill_gold" if lit else "pill_green", x - 4, y - 2 + sink, w + 8, h + 10 - sink, Color(.92, .92, .92) if held else Color.WHITE)
+		pen.text(label, x + w / 2, y + h / 2 - 2 + sink, (28 if h > 70 else 21) if lit else 18, "#4a2a08" if lit else WHITE)
+	else:
+		pen.box(x, y, w, h, 12, ("#edac54" if held else "#ffcb70") if lit else "#41675b" if held else "#294940")
+		pen.text(label, x + w / 2, y + h / 2, (28 if h > 70 else 21) if lit else 18, "#26221c" if lit else WHITE)
 	pen.restore()
 	button(x, y, w, h, go, kind)
 
@@ -100,7 +106,7 @@ func menu_back(dim: bool) -> void:
 
 func _switch(x: float, id: String, on: bool, go: Callable) -> void:
 	var held := down(x, 16, 46, 46)
-	pen.box(x, 16, 46, 46, 14, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
+	panel_box(x, 16, 46, 46, 14, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
 	pen.save()
 	pen.translate(x + 23, 39)
 	pen.scale(.66, .66)
@@ -166,7 +172,7 @@ func go_home() -> void:
 func _feat_switch() -> void:
 	var ready := feats_ready() > 0
 	var held := down(254, 16, 46, 46)
-	pen.box(254, 16, 46, 46, 14, ICE if ready else "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
+	panel_box(254, 16, 46, 46, 14, ICE if ready else "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
 	pen.save()
 	pen.translate(277, 39)
 	pen.scale(.66, .66)
@@ -218,7 +224,7 @@ func _feat_row(f: Array, y: float) -> void:
 	var paid := feats_paid.has(f[0])
 	var ready: bool = done and not paid
 	var held := down(19, y, 382, 33)
-	pen.box(19, y, 382, 33, 11, ("#a4ebd266" if held else "#a4ebd238") if ready else "#0d1f2399", ICE if ready else "#ffffff22", 2 if ready else 1)
+	panel_box(19, y, 382, 33, 11, ("#a4ebd266" if held else "#a4ebd238") if ready else "#0d1f2399", ICE if ready else "#ffffff22", 2 if ready else 1)
 	if paid:
 		pen.alpha = .55
 	pen.save()
@@ -247,7 +253,7 @@ func _feat_row(f: Array, y: float) -> void:
 func _mission_chips(y: float) -> void:
 	var list := missions_today()
 	if not mission_paid.has(false):
-		pen.box(22, y, 376, 28, 14, "#1d4a3fe6", GOLD, 1.5)
+		panel_box(22, y, 376, 28, 14, "#1d4a3fe6", GOLD, 1.5)
 		star(128, y + 14, 9, 0, GOLD, "#5a3418")
 		pen.text("오늘의 임무 모두 완료", 218, y + 14, 14, GOLD)
 		return
@@ -255,7 +261,7 @@ func _mission_chips(y: float) -> void:
 		var m: Array = MISSIONS[list[i]]
 		var x := 22.0 + i * 128
 		var done: bool = mission_paid[i]
-		pen.box(x, y, 120, 28, 14, "#1d4a3fe6" if done else "#0d1f23a6", ICE if done else null, 1.5)
+		panel_box(x, y, 120, 28, 14, "#1d4a3fe6" if done else "#0d1f23a6", ICE if done else null, 1.5)
 		var t := "%s 완료" % m[1] if done else "%s %d/%d" % [m[1], mission_got[i], m[2]]
 		fit(t, x + 60, y + 14, 14, 110, ICE if done else CREAM, "center")
 
@@ -763,7 +769,7 @@ static func _panel(fill: String, edge := "") -> StyleBoxFlat:
 
 func _board_row(r: Dictionary, place: int, y: float) -> void:
 	var me: bool = r.name == board_me()
-	pen.box(19, y, 382, 49, 13, "#a4ebd238" if me else "#0d1f2399", ICE if me else "#ffffff22", 2 if me else 1)
+	panel_box(19, y, 382, 49, 13, "#a4ebd238" if me else "#0d1f2399", ICE if me else "#ffffff22", 2 if me else 1)
 	if place <= 3:
 		star(45, y + 25, 16, 0, ["#ffd15c", "#d5e2ea", "#e0a070"][place - 1], "#3a2a1c")
 		pen.text(str(place), 45, y + 26, 15, "#3a2a1c")
@@ -789,7 +795,7 @@ func _board_show(day: int) -> void:
 
 func _board_tab(x: float, label: String, on: bool, go: Callable, y := 78.0, w := 130.0) -> void:
 	var held := down(x, y, w, 30)
-	pen.box(x, y, w, 30, 10, ICE if on else "#41675b" if held else "#0d1f2399")
+	panel_box(x, y, w, 30, 10, ICE if on else "#41675b" if held else "#0d1f2399")
 	pen.text(label, x + w / 2, y + 15, 15, "#10302a" if on else WHITE)
 	pen.restore()
 	button(x, y, w, 30, go)
@@ -802,7 +808,7 @@ func board_ui() -> void:
 	_board_tab(76, "전체 기록", board_day == 0, _board_show.bind(0))
 	_board_tab(214, "오늘의 도전", board_day == today, _board_show.bind(today))
 	var held := down(19, 116, 382, 50)
-	pen.box(19, 116, 382, 50, 14, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
+	panel_box(19, 116, 382, 50, 14, "#ffffff3d" if held else "#0d1f2399", "#ffffff38", 1.5)
 	pen.text("내 이름", 37, 142, 15, "#b9cfc6", "left")
 	fit(board_me(), 104, 142, 20, 190, WHITE)
 	pen.text("바꾸기", 385, 142, 16, GOLD, "right")
@@ -1069,7 +1075,7 @@ func pick_ui() -> void:
 		pen.alpha = u
 		pen.translate(0, pow(1 - u, 3) * 26)
 		var tier: String = TIERS[4 if levels[k] and levels[k] == LIMIT[k] - 1 else levels[k]]
-		pen.box(34, y, 352, 106, 18, "#0d1f2399")
+		panel_box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.box(34, y, 352, 106, 18, tier + ("66" if held else "3d"), tier + "b0", 1.5)
 		icon(k, 75, y + 50, ELEMENT[k])
 		pen.text(AUGMENTS[k], 116, y + 26, 22, WHITE, "left")
@@ -1111,7 +1117,7 @@ func _chest_ui(t: float) -> void:
 		pen.save()
 		pen.alpha = u
 		pen.translate(0, pow(1 - u, 3) * 26)
-		pen.box(34, y, 352, 106, 18, "#0d1f2399")
+		panel_box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.box(34, y, 352, 106, 18, row[2] + ("66" if held else "3d"), row[2] + "b0", 1.5)
 		pen.save()
 		pen.translate(75, y + 54)
@@ -1125,7 +1131,7 @@ func _chest_ui(t: float) -> void:
 		if cost:
 			pen.text("%d G" % cost, 366, y + 36, 18, GOLD if can_buy(choices[i]) else "#8a8a80", "right")
 		if not can_buy(choices[i]):
-			pen.box(34, y, 352, 106, 18, "#0d1f2399")
+			panel_box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.restore()
 		if u > .7:
 			button(34, y, 352, 106, _pick.bind(choices[i], y), "card", i)

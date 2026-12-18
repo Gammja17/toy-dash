@@ -285,6 +285,56 @@ func shard(g: Gem, x: float, y: float, scale := 1.0) -> void:
 	put(str(g.style), x, y, (19 if g.v > .25 else 16) * scale)
 
 
+## "flat" is the drawn look. "toy" builds the UI from rendered toy plastic parts in art/ui/kit.
+var ui_skin := "flat"
+var kit_parts := {}
+
+
+func kit_part(id: String) -> Array:
+	if not kit_parts.has(id):
+		var tex: Texture2D = load("res://art/ui/kit/%s.webp" % id)
+		kit_parts[id] = [tex, Rect2(tex.get_image().get_used_rect())]
+	return kit_parts[id]
+
+
+## A rendered bar or button stretched sideways: the round ends keep their shape.
+func kit_bar(id: String, x: float, y: float, w: float, h: float, tint := Color.WHITE) -> void:
+	var o := kit_part(id)
+	var r: Rect2 = o[1]
+	var cap_src := r.size.y * .56
+	var cap := minf(cap_src * h / r.size.y, w / 2)
+	var src_cap := cap * r.size.y / h
+	pen.part(o[0], Rect2(r.position.x, r.position.y, src_cap, r.size.y), x, y, cap, h, tint)
+	pen.part(o[0], Rect2(r.position.x + src_cap, r.position.y, r.size.x - 2 * src_cap, r.size.y), x + cap, y, w - 2 * cap, h, tint)
+	pen.part(o[0], Rect2(r.end.x - src_cap, r.position.y, src_cap, r.size.y), x + w - cap, y, cap, h, tint)
+
+
+## A rendered panel stretched both ways: the corners keep their shape.
+func kit_panel(id: String, x: float, y: float, w: float, h: float, corner: float, tint := Color.WHITE) -> void:
+	var o := kit_part(id)
+	var r: Rect2 = o[1]
+	var c := minf(corner, minf(w, h) / 2)
+	var s := r.size.x * .3
+	var xs := [r.position.x, r.position.x + s, r.end.x - s, r.end.x]
+	var ys := [r.position.y, r.position.y + s, r.end.y - s, r.end.y]
+	var xd := [x, x + c, x + w - c, x + w]
+	var yd := [y, y + c, y + h - c, y + h]
+	for i in 3:
+		for j in 3:
+			pen.part(o[0], Rect2(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]), xd[i], yd[j], xd[i + 1] - xd[i], yd[j + 1] - yd[j], tint)
+
+
+## A panel box: the drawn rounded box, or in the toy look a rendered tray.
+func panel_box(x: float, y: float, w: float, h: float, r: float, fill: Variant = null, edge: Variant = null, thick := 1.0) -> void:
+	if ui_skin != "toy":
+		pen.box(x, y, w, h, r, fill, edge, thick)
+		return
+	var tone := Color.WHITE
+	if edge is String and fill is String and (fill as String).length() == 9 and (fill as String).ends_with("3d"):
+		tone = Color.html(edge).lerp(Color.WHITE, .78)
+	kit_panel("card", x, y, w, h + 6, maxf(r * 1.3, 14), tone)
+
+
 ## Where each icon sits in the rendered toy icon sheet, 8 across.
 const ICON_CELLS := {0: 0, 1: 1, 2: 2, 3: 3, 5: 4, 7: 5, 8: 6, 9: 7, 10: 8, 11: 9, 12: 10, 13: 11, 14: 12,
 	"dash": 13, "skip": 14, "gold": 15, "sound": 16, "music": 17, "cup": 18, "chest": 19, "heart": 20, "score": 21}

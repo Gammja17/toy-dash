@@ -9,6 +9,11 @@ var toon_panel: Window
 
 func _ready() -> void:
 	pen = Pen.new(get_canvas_item())
+	# Adding ?ui=toy to the page address tries the rendered toy UI. Nothing is sent anywhere.
+	if OS.has_feature("web"):
+		var query: Variant = JavaScriptBridge.eval("window.location.search", true)
+		if query is String and (query as String).contains("ui=toy"):
+			ui_skin = "toy"
 	load_art()
 	load_save()
 	feats_check(true)
@@ -908,7 +913,7 @@ func _fight(guide: Array[Seg]) -> void:
 	if dash and dash.contacts:
 		var x := clampf(p.x, 58, 362)
 		var y := p.y + (1 if p.y < 199 else -1) * (dash_radius() + (38 if hp_time > 0 or hp == 1 else 20))
-		pen.box(x - 35, y - 14, 70, 28, 9, "#11291ef5")
+		panel_box(x - 35, y - 14, 70, 28, 9, "#11291ef5")
 		pen.text("%d HIT" % dash.contacts, x, y, 16, GOLD if dash.contacts > 1 else CREAM)
 	pen.restore()
 	if hp > 0 or flash > 0:
@@ -930,9 +935,12 @@ func _hud_puff(key: String, value: int) -> float:
 
 
 func _hud(route: Array[Seg]) -> void:
-	pen.rect(0, 0, W, 92, "#102620")
-	# A darker step under the bar gives it a little thickness.
-	pen.rect(0, 88, W, 4, "#0a1a15")
+	if ui_skin == "toy":
+		kit_panel("panel", -24, -40, W + 48, 138, 34)
+	else:
+		pen.rect(0, 0, W, 92, "#102620")
+		# A darker step under the bar gives it a little thickness.
+		pen.rect(0, 88, W, 4, "#0a1a15")
 	var wave := room + 1 if rest > 0 else room
 	if first:
 		fit(" ".join(TITLE), 18, 32, 22, 124, WHITE)
@@ -950,7 +958,10 @@ func _hud(route: Array[Seg]) -> void:
 		pen.restore()
 	pen.text("WAVE %02d" % wave, 203, 29, 20, RED if boss_wave(wave) else WHITE)
 	for i in 5:
-		pen.box(162 + i * 16, 45, 13, 5, 2.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
+		if ui_skin == "toy":
+			kit_bar("pip_on" if i <= (wave - 1) % 5 else "pip_off", 161 + i * 16, 42, 15, 9)
+		else:
+			pen.box(162 + i * 16, 45, 13, 5, 2.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
 	# A small coin after the dashes when this stretch ends with the merchant.
 	if merchant_ahead(wave):
 		pen.save()
@@ -971,6 +982,8 @@ func _hud(route: Array[Seg]) -> void:
 	icon("gold", 0, 0, GOLD)
 	pen.restore()
 	down(360, 5, 59, 57)
+	if ui_skin == "toy":
+		kit_panel("card", 364, 10, 48, 50, 16)
 	for x in [377, 388]:
 		pen.box(x, 21, 5, 20, 2, WHITE)
 	pen.restore()
@@ -979,12 +992,19 @@ func _hud(route: Array[Seg]) -> void:
 	var full := pool_now().is_empty()
 	var part := 1.0 if full else clampf(xp / need(), 0, 1)
 	# The level sits in a round badge at the head of a thicker bar.
-	pen.box(64, 66, 241, 12, 6, "#35544b")
-	if part > 0:
-		pen.box(64, 66, maxf(12, 241 * part), 12, 6, ICE)
-		pen.box(70, 68, maxf(0, 241 * part - 12), 3, 1.5, "#d8fff3")
-	pen.disc(40, 72, 17, ICE)
-	pen.disc(40, 72, 14, "#102620")
+	if ui_skin == "toy":
+		kit_bar("track", 60, 62, 249, 22)
+		if part > 0:
+			kit_bar("fill", 60, 62, maxf(22, 249 * part), 22)
+		var b := kit_part("badge")
+		pen.part(b[0], b[1], 19, 50, 42, 44)
+	else:
+		pen.box(64, 66, 241, 12, 6, "#35544b")
+		if part > 0:
+			pen.box(64, 66, maxf(12, 241 * part), 12, 6, ICE)
+			pen.box(70, 68, maxf(0, 241 * part - 12), 3, 1.5, "#d8fff3")
+		pen.disc(40, 72, 17, ICE)
+		pen.disc(40, 72, 14, "#102620")
 	pen.text("Lv", 40, 65, 9, ICE)
 	pen.text("%d" % (rank + 1), 40, 76, 15, WHITE)
 	pen.text("MAX" if full else "XP  %s / %d" % [num(xp * 4), need() * 4], 401, 72, 14, WHITE, "right")
@@ -995,14 +1015,14 @@ func _hud(route: Array[Seg]) -> void:
 			break
 	if chief and not drag:
 		var y := 661 if p.y < 177 else 110
-		pen.box(72, y, 276, 27, 10, "#152121ef")
+		panel_box(72, y, 276, 27, 10, "#152121ef")
 		pen.text("BOSS", 102, y + 13, 13, RED if chief.rage else GOLD)
 		_life_bar(chief, 132, y + 8, 159)
 		pen.text("%d/%d" % [chief.h, chief.full], 319, y + 13, 12, WHITE)
 		# The next move hangs under the bar, with its wait running down.
 		var next := boss_next(chief)
 		var ny := y + 31
-		pen.box(130, ny, 160, 21, 8, "#152121ef")
+		panel_box(130, ny, 160, 21, 8, "#152121ef")
 		pen.text("다음  " + next[0], 140, ny + 10.5, 12, ICE if next[0] == "빈틈!" else "#ffb277", "left")
 		pen.box(236, ny + 8, 44, 5, 2.5, "#3b5348")
 		pen.box(236, ny + 8, 44 * next[1], 5, 2.5, ICE if next[0] == "빈틈!" else "#ffb277")
@@ -1014,11 +1034,11 @@ func _hud(route: Array[Seg]) -> void:
 	if msg.size() and msg.end > clock and not drag:
 		var top := 167.0 if chief else 109.0
 		if msg.get("line", ""):
-			pen.box(63, top, 294, 62, 15, "#0a1828f2")
+			panel_box(63, top, 294, 62, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 20, 16, msg.col)
 			pen.text(msg.line, 210, top + 43, 14, CREAM)
 		else:
-			pen.box(83, top, 254, 39, 15, "#0a1828f2")
+			panel_box(83, top, 254, 39, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 19, 16, msg.col)
 	for c in crowns:
 		pen.save()
@@ -1038,7 +1058,7 @@ func _hud(route: Array[Seg]) -> void:
 		_item_preview(route)
 	if not first and mode != "rest" and prize.size() and prize.until > time and not drag:
 		var y := 628 if p.y < 260 else 212
-		pen.box(96, y - 17, 228, 34, 10, "#11291ef5")
+		panel_box(96, y - 17, 228, 34, 10, "#11291ef5")
 		pen.text("%s   %s  +%d" % [prize.get("head", "완벽한 돌진"), prize.why, prize.get("n", 150)], 210, y, 15, GOLD if prize.get("head") != "아슬아슬" else ICE)
 	_hit_bar()
 	if mode == "dying" or mode == "revive":
