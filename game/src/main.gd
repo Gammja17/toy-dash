@@ -445,6 +445,15 @@ func _threat(e: Foe, hit: bool) -> void:
 		pen.text("!", x, y, 15, WHITE)
 
 
+## A small crown beside an elite's life bar: gold, blue for fast, purple for tough.
+const CROWN_INK := ["#ffd15c", "#4fc3ff", "#b07cff"]
+
+
+func _crown(x: float, y: float, rank := 0) -> void:
+	pen.poly([x - 9, y + 5, x - 9, y - 4, x - 4.5, y, x, y - 7, x + 4.5, y, x + 9, y - 4, x + 9, y + 5], "#5a3418")
+	pen.poly([x - 7, y + 3, x - 7, y - 1.5, x - 3.5, y + 1.5, x, y - 4.5, x + 3.5, y + 1.5, x + 7, y - 1.5, x + 7, y + 3], CROWN_INK[rank])
+
+
 func _life_bar(e: Foe, x: float, y: float, w: float) -> void:
 	var hit := float(base_damage())
 	var n := ceili(e.full / hit)
@@ -513,6 +522,8 @@ func _warnings(e: Foe) -> void:
 			edge.append(Vector2(e.x, e.y) + Vector2.from_angle(e.angle - PI / 3 + PI * 2 / 3 * i / 12) * far)
 		pen.stroke(edge, RED, 2, true)
 		pen.sector(e.x, e.y, far * windup(e), e.angle - PI / 3, e.angle + PI / 3, "#ff4a2e66")
+		if k == 3:
+			pen.ring(e.x, e.y, QUAKE_REACH, "#ffb45a90", 2)
 		return
 	if e.guard or not q and not e.rounds and not e.rush:
 		return
@@ -582,7 +593,15 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	if e.full > 1 and (e.type != 4 or drag):
 		var w := 102.0 if e.type == 4 else 68.0 if e.mini else 44.0
 		var top := e.y - e.r * (1.6 if MOBS.has(foe_sprite(e)) else 1.0) - 18
-		_life_bar(e, clampf(e.x - w / 2, 16, W - w - 16), e.y + e.r + 9 if top < 96 else top, w)
+		var bar_x := clampf(e.x - w / 2, 16, W - w - 16)
+		var bar_y := e.y + e.r + 9 if top < 96 else top
+		_life_bar(e, bar_x, bar_y, w)
+		if e.elite:
+			_crown(bar_x - 9, bar_y + 4, e.rank)
+	if e.shell:
+		var mid := e.y - (e.r * .55 if MOBS.has(foe_sprite(e)) else 0.0)
+		pen.ring(e.x, mid, e.r + 10, "#4a2a78", 6)
+		pen.ring(e.x, mid, e.r + 10, "#b07cff", 3)
 	if ward(e):
 		pen.ring(e.x, e.y, e.r + 4, "#e5baff", 2)
 	if e.type == 12 and drag and hit and e.twin and not route.any(func(s: Seg) -> bool: return s.foe == e.twin and s.kind == "enemy"):
@@ -670,6 +689,16 @@ func _item_preview(route: Array[Seg]) -> void:
 			return
 
 
+func _draw_quakes() -> void:
+	for q in quakes:
+		var k := q.t / QUAKE_REACH
+		pen.save()
+		pen.alpha = 1 - k * .6
+		pen.ring(q.x, q.y, q.t, "#ffb45a", 6 - 3 * k)
+		pen.ring(q.x, q.y, q.t - 7, "#fff0c8", 2)
+		pen.restore()
+
+
 func _draw_pools() -> void:
 	for z in pools:
 		pen.save()
@@ -714,8 +743,23 @@ func _draw_fx() -> void:
 	pen.restore()
 
 
+## A long combo warms both sides of the field. It fades with the combo timer.
+func _combo_glow() -> void:
+	if combo.is_empty() or combo.n < BIG_COMBO or drag:
+		return
+	var a := minf(1, combo.left / WINDOW_TIME * 2) * (.6 + .15 * sin(time * 8))
+	var col := Color("#ffc95a")
+	pen.side_fade(0, 100, 44, 600, Color(col, a), Color(col, 0))
+	pen.side_fade(W - 44, 100, 44, 600, Color(col, 0), Color(col, a))
+
+
 func _flare() -> void:
 	if combo.is_empty() or combo.n < 2:
+		if combo_sum.size() and not drag:
+			var fade := minf(1, combo_sum.t / .4)
+			pen.box(-150 + 210, 749 - 22, 300, 44, 13, Color("#102823", .96 * fade))
+			pen.text("%d 콤보 끝   +%d" % [combo_sum.n, combo_sum.gain], 210, 749, 19, Color(GOLD, fade) if combo_sum.n >= 5 else Color(1, 1, 1, fade))
+			return
 		if pierce.size():
 			pen.text("%d 연타   +%d" % [pierce.n, pierce.gain], 210, 723, 14, GOLD)
 		return
@@ -787,6 +831,7 @@ func _fight(guide: Array[Seg]) -> void:
 	pen.clip(13, 100, 394, 600)
 	rush_art(col)
 	_draw_pools()
+	_draw_quakes()
 	for e in foes:
 		if e.leap:
 			warp_mark(e)
@@ -856,7 +901,7 @@ func _hud(route: Array[Seg]) -> void:
 		fit(" ".join(TITLE), 18, 32, 22, 124, WHITE)
 	else:
 		fit("%d 점" % score, 18, 32, 22, 108, WHITE)
-	pen.text("WAVE %02d" % wave, 203, 29, 20, RED if wave % 5 == 0 else WHITE)
+	pen.text("WAVE %02d" % wave, 203, 29, 20, RED if boss_wave(wave) else WHITE)
 	for i in 5:
 		pen.box(164 + i * 16, 46, 13, 3, 1.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
 	pen.text("%d G" % bank, 344, 31, 17, GOLD, "right")
@@ -883,10 +928,20 @@ func _hud(route: Array[Seg]) -> void:
 		pen.text("BOSS", 102, y + 13, 13, RED if chief.rage else GOLD)
 		_life_bar(chief, 132, y + 8, 159)
 		pen.text("%d/%d" % [chief.h, chief.full], 319, y + 13, 12, WHITE)
+		# The next move hangs under the bar, with its wait running down.
+		var next := boss_next(chief)
+		var ny := y + 31
+		pen.box(130, ny, 160, 21, 8, "#152121ef")
+		pen.text("다음  " + next[0], 140, ny + 10.5, 12, ICE if next[0] == "빈틈!" else "#ffb277", "left")
+		pen.box(236, ny + 8, 44, 5, 2.5, "#3b5348")
+		pen.box(236, ny + 8, 44 * next[1], 5, 2.5, ICE if next[0] == "빈틈!" else "#ffb277")
+	# The banner dims the field, but notes between waves stay bright on top of it.
+	if rest > 0 and not drag and mode == "rest":
+		wave_banner()
 	if first and not drag:
 		first_guide()
 	if msg.size() and msg.end > clock and not drag:
-		var top := 143.0 if chief else 109.0
+		var top := 167.0 if chief else 109.0
 		if msg.get("line", ""):
 			pen.box(63, top, 294, 62, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 20, 16, msg.col)
@@ -894,6 +949,15 @@ func _hud(route: Array[Seg]) -> void:
 		else:
 			pen.box(83, top, 254, 39, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 19, 16, msg.col)
+	for c in crowns:
+		pen.save()
+		pen.alpha = clampf((.8 - c.t) / .25, 0, 1)
+		pen.translate(c.x, c.y)
+		pen.rotate(c.t * 9 * signf(c.vx))
+		pen.scale(2.0, 2.0)
+		_crown(0, 0, c.get("rank", 0))
+		pen.restore()
+	_combo_glow()
 	if not first or drag:
 		_flare()
 	if first and not drag:
@@ -904,10 +968,8 @@ func _hud(route: Array[Seg]) -> void:
 	if not first and mode != "rest" and prize.size() and prize.until > time and not drag:
 		var y := 628 if p.y < 260 else 212
 		pen.box(96, y - 17, 228, 34, 10, "#11291ef5")
-		pen.text("완벽한 돌진   %s  +150" % prize.why, 210, y, 15, GOLD)
+		pen.text("%s   %s  +%d" % [prize.get("head", "완벽한 돌진"), prize.why, prize.get("n", 150)], 210, y, 15, GOLD if prize.get("head") != "아슬아슬" else ICE)
 	_hit_bar()
-	if rest > 0 and not drag:
-		wave_banner()
 	if mode == "dying" or mode == "revive":
 		death_art()
 	if mode == "revive":

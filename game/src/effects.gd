@@ -601,6 +601,8 @@ func trail_ink(style: int, j: int, col: String) -> Array:
 		3: return ["#ff7a3c", "#ffe08a"]
 		4: return ["#ffd15c", CREAM]
 		5: return [Color.from_hsv(fposmod(j * .05 - ui_time * .6, 1), .5, 1), WHITE]
+		6: return ["#8fdcf5" if posmod(j, 8) < 4 else "#b9e8ff", WHITE]
+		7: return ["#8a5236", "#ffe3b8"]
 	return [col, CREAM]
 
 
@@ -615,6 +617,11 @@ func trail_piece(style: int, index: int, d: float, w: float, t: float, col: Stri
 			var y: float = side * (w + 7 + 14 * (1 - t))
 			if style == 4:
 				star(-4, y, 5 + 2 * t, index, GOLD, "#7a4a1c")
+			elif style == 6:
+				pen.ring(-4, y, 3 + 3 * t, "#e9fbff", 1.5)
+			elif style == 7:
+				var bit: String = ["#ff7a9a", "#7fd9ff", "#ffe066", "#9ee87a"][posmod(index >> 2, 4)]
+				pen.poly([-7, y - 1.5, 3, y - 1.5, 3, y + 1.5, -7, y + 1.5], bit)
 			else:
 				pen.poly([-14, y, 0, y - 3 * t, 7, y, 0, y + 3 * t], GOLD)
 

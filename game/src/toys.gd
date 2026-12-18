@@ -148,7 +148,7 @@ func drop_king() -> void:
 
 
 ## x and y are where it stands, size is its radius.
-func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, white := 0.0) -> void:
+func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, white := 0.0, glow := Color(1, .97, .9)) -> void:
 	var sheet := mob_sheet(id)
 	var edge := sheet.get_width() / 8.0
 	var w := size * MOB_SCALE
@@ -162,7 +162,7 @@ func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, 
 	pen.part(sheet, part, -w / 2, -w * (.5 + MOB_FOOT), w, w)
 	if white > 0:
 		pen.shader(flat_look.get_rid())
-		pen.part(sheet, part, -w / 2, -w * (.5 + MOB_FOOT), w, w, Color(1, .97, .9, white))
+		pen.part(sheet, part, -w / 2, -w * (.5 + MOB_FOOT), w, w, Color(glow, white))
 	pen.shader(RID())
 	pen.restore()
 

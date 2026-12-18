@@ -11,7 +11,10 @@ const DAILY_RULES := [
 	["augs", "증강 2개", "증강 둘을 들고 시작해요"],
 	["glass", "하트 3칸", "하트는 적지만 점수 +50%"],
 	["rich", "골드 2배", "모으는 골드가 두 배예요"],
-	["crowd", "적이 우르르", "적이 1.5배, 점수 +30%"]]
+	["crowd", "적이 우르르", "적이 1.5배, 점수 +30%"],
+	["quick", "빠른 충전", "돌진이 두 배 빨리 차올라요"],
+	["trick", "묘기 잔치", "연속 처치, 반사 처치 점수 3배"],
+	["boss", "보스 연전", "모든 웨이브에 보스가 나와요"]]
 ## id, title, what counts, goal, gold.
 const FEATS := [
 	["k50", "첫 사냥", "kills", 50, 20],
@@ -25,14 +28,24 @@ const FEATS := [
 	["b10", "보스 10번 처치", "bosses", 10, 150],
 	["h4", "친구 넷", "heroes", 4, 50],
 	["h8", "장난감 상자 완성", "heroes", 8, 150],
-	["d3", "오늘의 도전 3번 성공", "dailies", 3, 80]]
+	["d3", "오늘의 도전 3번 성공", "dailies", 3, 80],
+	["v10", "아슬아슬 10번", "dodges", 10, 50],
+	["e10", "왕관 사냥꾼", "elites", 10, 60],
+	["p1", "첫 궁합", "pairs", 1, 30],
+	["t5", "보물 상자 5번", "chests", 5, 60]]
 const DAILY_STARTS := [1, 3, 5, 7, 9, 11]
 const DAILY_WAVES := 5
 const DAILY_PRIZE := 100
+## Each day in a row adds this much, up to the cap.
+const DAILY_STEP := 20
+const DAILY_STEPS := 5
 
 ## Days since 1970 in local time. Tests replace it.
 var day_now: Callable = func() -> int:
 	return floori((Time.get_unix_time_from_system() + Time.get_time_zone_from_system().bias * 60) / 86400.0)
+## Seconds since 1970 in local time. Tests replace it.
+var local_now: Callable = func() -> float:
+	return Time.get_unix_time_from_system() + Time.get_time_zone_from_system().bias * 60
 var board_data: Dictionary = {}
 ## Achievements already done, so each is announced once per launch.
 var feats_known := {}
@@ -79,8 +92,12 @@ func feat_value(kind: String) -> int:
 		"combo": return best_combo
 		"wave": return best
 		"bosses": return life_bosses
+		"dodges": return life_dodges
 		"heroes": return owned.size()
 		"dailies": return daily_wins
+		"elites": return life_elites
+		"pairs": return best_pairs
+		"chests": return life_chests
 	return 0
 
 
@@ -103,6 +120,28 @@ func feats_check(quiet := false) -> void:
 				chime([784, 1046], .05, .03)
 
 
+## The unfinished achievement closest to done, or [] when all are done.
+func feat_next() -> Array:
+	var near: Array = []
+	var most := -1.0
+	for f in FEATS:
+		if not feat_done(f):
+			var part := feat_value(f[2]) / float(f[3])
+			if part > most:
+				most = part
+				near = f
+	return near
+
+
+## One line for the result screen: rewards waiting, or the next achievement.
+func feat_line() -> String:
+	var ready := feats_ready()
+	if ready:
+		return "받을 업적 보상 %d개" % ready
+	var f := feat_next()
+	return "다음 업적  %s  %d / %d" % [f[1], mini(feat_value(f[2]), f[3]), f[3]] if f.size() else ""
+
+
 func feat_claim(id: String) -> void:
 	for f in FEATS:
 		if f[0] == id and feat_done(f) and not feats_paid.has(id):
@@ -111,6 +150,50 @@ func feat_claim(id: String) -> void:
 			save()
 			sample("handleCoins", .16)
 			chime([523, 659, 784], .055, .03)
+
+
+## The streak as it stands today: still alive if the last clear was today or yesterday.
+func daily_run() -> int:
+	return daily_streak if daily_last_win >= day_now.call() - 1 else 0
+
+
+## Three different missions for the day, the same for everyone.
+static func missions_of(day: int) -> Array:
+	var h := (day * 1103515245 + 12345) & 0x7FFFFFFF
+	var pool := range(MISSIONS.size())
+	var out := []
+	for i in 3:
+		h = (h * 1103515245 + 12345) & 0x7FFFFFFF
+		out.append(pool.pop_at((h >> 8) % pool.size()))
+	return out
+
+
+## Start a fresh set of missions when the date has changed.
+func missions_today() -> Array:
+	var day: int = day_now.call()
+	if mission_day != day:
+		mission_day = day
+		mission_got = [0, 0, 0]
+		mission_paid = [false, false, false]
+	return missions_of(day)
+
+
+## How long until today's challenge turns into tomorrow's.
+func daily_left() -> String:
+	var left := 86400 - posmod(floori(local_now.call()), 86400)
+	@warning_ignore("integer_division")
+	var hours := left / 3600
+	@warning_ignore("integer_division")
+	var minutes := left % 3600 / 60
+	if hours:
+		return "새 도전까지 %d시간 %d분" % [hours, minutes]
+	return "새 도전까지 %d분" % maxi(1, minutes)
+
+
+## What clearing today pays. Today's clear already counts once it is in.
+func daily_prize() -> int:
+	var n := daily_run() if daily_paid else daily_run() + 1
+	return DAILY_PRIZE + DAILY_STEP * mini(n - 1, DAILY_STEPS)
 
 
 static func board_before(a: Dictionary, b: Dictionary) -> bool:

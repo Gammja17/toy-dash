@@ -147,7 +147,10 @@ func windup(e: Foe) -> float:
 func draw_foe(e: Foe, flip: bool) -> void:
 	var id := foe_sprite(e)
 	if MOBS.has(id):
-		mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .78 if e.blink > .05 else 0.0)
+		if e.gold and e.blink <= .05:
+			mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .62 + .1 * sin(time * 9), Color(1, .76, .12))
+		else:
+			mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .78 if e.blink > .05 else 0.0)
 		return
 	var size := e.r * 3.93
 	var rim := 3.0 if e.mini or e.type == 4 else 2.0

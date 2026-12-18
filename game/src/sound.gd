@@ -223,8 +223,30 @@ func chime(tones: Array, step := .068, vol := .055) -> void:
 		pluck(tones[j] * 2, .25, vol * .4, "sine", j * step)
 
 
+## A short buzz on phones that can. It follows the sound switch, so turning sound off stops it too.
+var buzzes := 0
+
+
+func buzz(ms: int) -> void:
+	if not sound:
+		return
+	buzzes += 1
+	if audible:
+		Input.vibrate_handheld(ms)
+
+
+## On the last heart a low double beat plays about once a second.
+var beat_at := 0.0
+var beats := 0
+
+
 func step_sound(dt: float) -> void:
 	now += dt
+	if hp == 1 and mode == "play" and now >= beat_at:
+		beat_at = now + .95
+		beats += 1
+		pluck(110, .14, .08, "sine", 0, 70)
+		pluck(98, .12, .06, "sine", .17, 62)
 	for o in waiting.duplicate():
 		if o[0] <= now:
 			waiting.erase(o)
@@ -268,7 +290,7 @@ func soundtrack() -> void:
 			pluck(440, .24, .032, "sine", 0, 294)
 		if mode == "rest":
 			var next := (room + 1) % 5
-			if next == 0:
+			if next == 0 or daily_rule() == "boss":
 				chime([294, 294, 147], .16, .088)
 			elif next == 3:
 				chime([392, 262], .14, .072)
@@ -363,7 +385,8 @@ func flush_tone() -> void:
 	if now - last_tone < .033 and n != 3 and n % 5 != 0:
 		return
 	last_tone = now
-	var hz: float = [392, 494, 587, 784, 988, 1175, 1319, 1568][mini(n - 1, 7)]
+	# Past the eighth note it keeps climbing a half step at a time, up to an octave.
+	var hz: float = [392, 494, 587, 784, 988, 1175, 1319, 1568][mini(n - 1, 7)] * pow(2, clampi(n - 8, 0, 12) / 12.0)
 	pluck(hz, .26, .063, "sine", .009, hz)
 	pluck(hz * 2, .115, .016, "triangle", .012, hz * 2)
 	if n == 3 or n % 5 == 0:

@@ -223,6 +223,15 @@ func fade_rect(x: float, y: float, w: float, h: float, top: Variant, bottom: Var
 		PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w, y + h), Vector2(x, y + h)]), PackedColorArray([a, a, b, b]))
 
 
+## Like fade_rect, but from the left edge to the right.
+func side_fade(x: float, y: float, w: float, h: float, left: Variant, right: Variant) -> void:
+	_sync()
+	var a := tone(left)
+	var b := tone(right)
+	RenderingServer.canvas_item_add_triangle_array(_ci, PackedInt32Array([0, 1, 2, 0, 2, 3]),
+		PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w, y + h), Vector2(x, y + h)]), PackedColorArray([a, b, b, a]))
+
+
 func _corner(steps: int) -> PackedVector2Array:
 	if not _arcs.has(steps):
 		var arc := PackedVector2Array()

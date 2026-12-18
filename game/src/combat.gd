@@ -38,14 +38,27 @@ func start(kit := {}) -> void:
 	pulls = []
 	gems = []
 	pools = []
+	quakes = []
 	items = []
 	hp_time = 0
-	cap = 5
+	cap = 6 if power() == 5 else 5
 	hp = cap
 	score = 0
 	room = 0
 	swipes = 0
 	kills = 0
+	dodges = 0
+	dodge_at = -9.0
+	chest_due = false
+	clean_waves = 0
+	clean_run = 0
+	spawned = 0
+	high_before = high
+	cheered = false
+	combo_sum = {}
+	crowns = []
+	sum_best = 0
+	rerolls = REROLLS
 	earned = 0
 	run_time = 0
 	levels.fill(0)
@@ -112,15 +125,21 @@ func next_wave() -> void:
 	for e in paired:
 		e.twin = null
 	paired = []
-	combo = {}
+	end_combo()
 	stamp_time = 0
 	pops = []
 	pierce = {}
 	fresh()
 	mode = "play"
 	room += 1
+	wave_hurt = false
+	mission("wave", room, true)
+	# Each hero's first trip to wave 10 pays once.
+	if room == HERO_GOAL and hero_best[hero] < HERO_GOAL and not first and not run_kit.has("daily"):
+		pay(HERO_PRIZE)
+		note("%s 첫 웨이브 %d  +%d G" % [CAST[hero][0], HERO_GOAL, HERO_PRIZE])
 	items = items.filter(func(o: Item) -> bool: return o.wave + 1 >= room)
-	boss = room % 5 == 0
+	boss = boss_wave(room)
 	if not boss:
 		drop_king()
 	portals = []
@@ -174,7 +193,9 @@ func next_wave() -> void:
 	else:
 		for i in 3:
 			summon()
-	if not first and INTRO.has(room) and KIND_TIPS.has(INTRO[room]):
+	if not first and not boss and room >= 4 and room % 3 == 1:
+		_golden()
+	if not first and not boss and INTRO.has(room) and KIND_TIPS.has(INTRO[room]):
 		note("새 적  " + KINDS[INTRO[room]][0], GOLD, KIND_TIPS[INTRO[room]], 2.6)
 	_daily_goal()
 	save()
@@ -186,11 +207,14 @@ func _daily_goal() -> void:
 	var today: Dictionary = run_kit.get("daily", {})
 	if today.is_empty() or room < today.goal or daily_paid or daily_day != today.day:
 		return
+	var prize := daily_prize()
+	daily_streak = daily_run() + 1
+	daily_last_win = today.day
 	daily_paid = true
 	daily_wins += 1
-	bank += DAILY_PRIZE
-	earned += DAILY_PRIZE
-	note("오늘의 도전 성공  +%d G" % DAILY_PRIZE)
+	bank += prize
+	earned += prize
+	note("오늘의 도전 성공  +%d G" % prize, GOLD, "연속 %d일째" % daily_streak if daily_streak > 1 else "", 2.0)
 	sample("handleCoins", .2)
 
 
@@ -265,7 +289,7 @@ func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
 	e.type = type
 	e.mini = mini
 	e.t = t
-	e.guard = type == 4 and room % 10 == 5
+	e.guard = type == 4 and guard_wave(room)
 	e.h = life
 	e.full = life
 	e.r = 32.0 if type == 4 or mini else 19.0
@@ -273,6 +297,14 @@ func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
 	e.angle = atan2(p.y - e.y, p.x - e.x)
 	foes.append(e)
 	e.side = 1 if (foes.size() + room) % 2 else -1
+	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini:
+		spawned += 1
+		if spawned % ELITE_EVERY == 0:
+			e.elite = true
+			e.h *= 2
+			e.full *= 2
+			e.rank = (spawned / ELITE_EVERY) % 3
+			e.shell = e.rank == 2
 	if type == 12:
 		var other := e.copy()
 		other.x = e.x - 99 if e.x > 210 else e.x + 99
@@ -317,9 +349,49 @@ func spawns(dt: float) -> void:
 	portals = portals.filter(func(f: Portal) -> bool: return f.t > 0)
 
 
+## A golden teeth appears on the far side of the field.
+func _golden() -> void:
+	enemy(1, 210, 215 if p.y > 401 else 590, .6)
+	var e: Foe = foes[-1]
+	e.gold = true
+	e.elite = false
+	e.rank = 0
+	e.shell = false
+	e.h = 2
+	e.full = 2
+	e.flee = GOLD_STAY
+	act("warpIn", e.x, e.y)
+
+
+## It never attacks. It runs from the player and leaves when its time is up.
+func _step_gold(e: Foe, dt: float, moving: bool) -> void:
+	e.flee -= dt
+	if e.flee <= 0:
+		act("warpOut", e.x, e.y)
+		e.h = 0
+		return
+	if moving or e.blink > 0:
+		return
+	e.stride += dt
+	# It heads for the spot across the middle from the player, inside the walls, so it stays in sight.
+	var gx := clampf(420 - p.x, 90, 330)
+	var gy := clampf(800 - p.y, 230, 600)
+	var dx := gx - e.x
+	var dy := gy - e.y
+	var r := hypot(dx, dy)
+	var side := 50 * sin(e.stride * 2.3)
+	var go := minf(GOLD_SPEED, r * 3)
+	if r > 1:
+		e.x += dt * (dx * go - dy * side) / r
+		e.y += dt * (dy * go + dx * side) / r
+	keep(e, 6)
+	e.angle = atan2(p.y - e.y, p.x - e.x)
+
+
 func rest_now() -> void:
 	clear_barrier()
 	pools = []
+	quakes = []
 	shots = []
 	portals = []
 	msg = {}
@@ -327,6 +399,18 @@ func rest_now() -> void:
 	flash = 0
 	add_score(50 * hp)
 	pay(15 if boss else 2)
+	if boss and not first:
+		chest_due = true
+	# A wave cleared without a scratch pays a little extra.
+	if not wave_hurt and not first:
+		clean_waves += 1
+		clean_run += 1
+		add_score(CLEAN_SCORE * room)
+		var coins := clean_gold()
+		pay(coins)
+		note("무사 통과 %d연속  +%d G" % [clean_run, coins] if clean_run > 1 else "무사 통과  +%d G" % coins, ICE)
+	elif not first:
+		clean_run = 0
 	fresh()
 	rest = REST_TIME
 	mode = "rest"
@@ -337,8 +421,33 @@ func rest_now() -> void:
 		begin_morph(index_for(room + 1))
 
 
+## Clean waves in a row pay one more each, up to the cap.
+func clean_gold() -> int:
+	return CLEAN_GOLD + mini(clean_run - 1, CLEAN_STEPS)
+
+
+## Count towards today's missions. Kinds that keep a best value pass top = true.
+func mission(kind: String, n: int, top := false) -> void:
+	# Daily runs start part way in, so their waves do not count.
+	if first or kind == "wave" and run_kit.has("daily"):
+		return
+	var list := missions_today()
+	for i in 3:
+		var m: Array = MISSIONS[list[i]]
+		if m[0] != kind or mission_paid[i]:
+			continue
+		mission_got[i] = maxi(mission_got[i], n) if top else mission_got[i] + n
+		if mission_got[i] >= m[2]:
+			mission_got[i] = m[2]
+			mission_paid[i] = true
+			bank += MISSION_GOLD
+			earned += MISSION_GOLD
+			note("오늘의 임무 완료  +%d G" % MISSION_GOLD, GOLD, "%s %d" % [m[1], m[2]], 1.6)
+			chime([659, 784, 1046], .06, .04)
+
+
 func pay(n: float) -> void:
-	gold_part += n * (1.5 if run_kit.get("gold", false) else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
+	gold_part += n * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
 	var coins := floori(gold_part)
 	gold_part -= coins
 	bank += coins
@@ -368,8 +477,10 @@ func chain(e: Foe) -> void:
 	var n: int = combo.n + 1 if combo.size() and combo.left > 0 else 1
 	if dash:
 		burst += 1
-	combo = {"n": n, "left": WINDOW_TIME, "multi": burst if dash else 0}
+	var from: int = combo.get("from", score) if n > 1 else score
+	combo = {"n": n, "left": WINDOW_TIME, "multi": burst if dash else 0, "from": from}
 	record = maxi(n, record)
+	mission("combo", n, true)
 	best_combo = maxi(best_combo, n)
 	var o := Pop.new(e.x, e.y)
 	o.n = n
@@ -406,11 +517,29 @@ func _badge_position(e: Foe, angle: float, n: int) -> Pt:
 	return null
 
 
+## Close the combo and, if it was a good one, show what it earned.
+func end_combo() -> void:
+	if combo.size() and combo.n >= COMBO_SUM:
+		combo_sum = {"n": combo.n, "gain": score - combo.from, "t": 1.4}
+		sum_best = maxi(sum_best, combo_sum.gain)
+	combo = {}
+
+
 func tick_chain(dt: float) -> void:
+	for c in crowns:
+		c.t += dt
+		c.x += c.vx * dt
+		c.y += c.vy * dt
+		c.vy += 900 * dt
+	crowns = crowns.filter(func(c: Dictionary) -> bool: return c.t < .8)
+	if combo_sum.size():
+		combo_sum.t -= dt
+		if combo_sum.t <= 0:
+			combo_sum = {}
 	if combo.size():
 		combo.left -= dt
 		if combo.left <= 0:
-			combo = {}
+			end_combo()
 	stamp_time = maxf(0, stamp_time - dt)
 	for o in pops:
 		o.life -= dt
@@ -536,6 +665,29 @@ func collect(a: Pt = null, d := 0.0) -> void:
 
 # Augments
 
+## Swap the three cards for others, once a run. The first two guided picks stay as they are.
+func can_reroll() -> bool:
+	return rerolls > 0 and mode == "pick" and choices.size() and choices[0] >= 0 and rank - stock >= 2
+
+
+func reroll() -> void:
+	if not can_reroll():
+		return
+	rerolls -= 1
+	var pool := pool_now().filter(func(i: int) -> bool: return not choices.has(i))
+	var old := choices.duplicate()
+	choices = []
+	while pool.size() and choices.size() < 3:
+		choices.append(pool.pop_at(int(rnd.call() * pool.size())))
+	# Too few new ones left: fill up with the old cards.
+	for i in old:
+		if choices.size() < 3 and not choices.has(i):
+			choices.append(i)
+	buttons = []
+	reveal = ui_time
+	sample("reveal", .6, 1.15)
+
+
 func choose(chained := false) -> void:
 	if not stock or dash or drag or not mode in ["play", "rest"]:
 		return
@@ -569,8 +721,50 @@ func choose(chained := false) -> void:
 		sample("reveal", .6)
 
 
+func open_chest() -> void:
+	chest_due = false
+	choices = [CHEST_GOLD, CHEST_HEART, CHEST_LEVEL]
+	buttons = []
+	back = mode
+	mode = "pick"
+	reveal = ui_time
+	sample("reveal", .6, .9)
+
+
+func chest_gold() -> int:
+	return 20 + 2 * room
+
+
+## What a chest gives. A level chest with nothing left to learn pays gold instead.
+func open_reward(k: int) -> void:
+	if k == CHEST_GOLD or k == CHEST_LEVEL and pool_now().is_empty():
+		pay(chest_gold())
+		note("골드 주머니  +%d G" % chest_gold())
+	elif k == CHEST_HEART:
+		if hp >= cap:
+			cap += 1
+		hp = mini(cap, hp + 2)
+		hp_time = 2
+		note("하트 상자  ♥ %d / %d" % [hp, cap], "#ff8079")
+	else:
+		rank += 1
+		stock += 1
+		note("강화 상자", ICE)
+
+
 func take(k: int) -> void:
 	if mode != "pick" or not choices.has(k):
+		return
+	if k < 0:
+		buttons = []
+		mode = back
+		life_chests += 1
+		mission("chests", 1)
+		open_reward(k)
+		feats_check()
+		sample("reveal", .6, 1.25)
+		if stock:
+			choose(true)
 		return
 	var last := slots()
 	var part := refill / delay()
@@ -585,19 +779,28 @@ func take(k: int) -> void:
 	buttons = []
 	mode = back
 	sample("reveal", .6, 1.25)
-	note("%s  Lv.%d" % [AUGMENTS[k], levels[k]], ICE)
+	best_pairs = maxi(best_pairs, pairs_done())
+	feats_check()
+	var mate := pair_of(k)
+	if levels[k] == 1 and mate >= 0:
+		note("궁합 완성  점수 +%d%%" % roundi(PAIR_SCORE * 100 * pairs_done()), GOLD, "%s + %s" % [AUGMENTS[mate], AUGMENTS[k]], 2.2)
+		chime([659, 880, 1175], .06, .04)
+	else:
+		note("%s  Lv.%d" % [AUGMENTS[k], levels[k]], ICE)
 	if stock:
 		choose(true)
 
 
-func shoot() -> void:
+func shoot(n := -1) -> void:
+	if n < 0:
+		n = levels[3]
 	var targets := foes.filter(func(e: Foe) -> bool: return e.h > 0)
 	if targets.is_empty():
 		return
 	targets.sort_custom(func(a: Foe, b: Foe) -> bool: return span(a, p) < span(b, p))
-	for j in levels[3]:
+	for j in n:
 		var t: Foe = targets[j % targets.size()]
-		var a: float = atan2(t.y - p.y, t.x - p.x) + (j - (levels[3] - 1) / 2.0) * .32
+		var a: float = atan2(t.y - p.y, t.x - p.x) + (j - (n - 1) / 2.0) * .32
 		var o := _shot(p, a, 390)
 		o.own = true
 		o.target = t
@@ -639,9 +842,22 @@ func kick(x: float, y: float, n: float) -> void:
 
 
 func hurt(moving: bool, why := "알 수 없는 공격", src: Pt = null, poison := false, angle := NONE) -> void:
+	# A blow that reaches the hero mid-dash is a dodge at the last moment. Bullets count as a barrage instead.
+	if moving and phase <= 0 and inv <= 0 and hp > 0 and not poison and angle == NONE and time - dodge_at > 1:
+		dodge_at = time
+		dodges += 1
+		life_dodges += 1
+		mission("dodges", 1)
+		feats_check()
+		var bonus := DODGE_SCORE * room
+		add_score(bonus)
+		prize = {"why": "회피 성공", "until": time + 1.05, "n": bonus, "head": "아슬아슬"}
+		chime([880, 1175], .04, .025)
 	if moving or phase > 0 or inv > 0 or hp <= 0:
 		return
 	hp -= 1
+	buzz(70)
+	wave_hurt = true
 	hp_time = 2
 	inv = .85
 	flash = HURT_TIME
@@ -696,6 +912,7 @@ func revive() -> void:
 	inv = 2.5
 	shots = []
 	pools = []
+	quakes = []
 	shake = 0
 	flash = 0
 	for e in foes:
@@ -723,6 +940,14 @@ func give_up() -> void:
 
 func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	if not vulnerable(e, source) or ward(e) or e.type == 12 and not direct or e.h <= 0:
+		return
+	# A tough elite's shell takes the first hit and breaks.
+	if e.shell:
+		e.shell = false
+		e.blink = .13
+		shake = 4
+		particles(e.x, e.y, "#c9a6ff", 12)
+		sample("metal_01", .14, .7)
 		return
 	var before := e.h
 	e.h -= n
@@ -789,11 +1014,25 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	drop(e)
 	kills += 1
 	life_kills += 1
+	mission("kills", 1)
 	if e.type == 4:
 		life_bosses += 1
+		mission("bosses", 1)
+		buzz(180)
 	feats_check()
 	add_score(100 * room)
 	pay(10 if e.type == 4 else 2 if e.type == 3 else 1)
+	if e.elite:
+		life_elites += 1
+		mission("elites", 1)
+		pay(2)
+		add_score(100 * room)
+		crowns.append({"x": e.x, "y": e.y - e.r, "vx": 70.0 if e.x < 210 else -70.0, "vy": -330.0, "t": 0.0, "rank": e.rank})
+		chime([784, 1047, 1319], .045, .035)
+	if e.gold:
+		pay(GOLD_PRIZE)
+		note("황금 딱딱이  +%d G" % GOLD_PRIZE)
+		chime([988, 1318, 1568], .05, .03)
 	if power() == 1 and kills % 20 == 0:
 		_item(e, 1, keep(Pt.new(e.x, e.y), 16))
 
@@ -851,8 +1090,9 @@ func finish_dash() -> void:
 	var bull := d.crossed.any(func(o: Shot) -> bool: return o.owner and d.hit.has(o.owner) and o.owner.h <= 0)
 	var why := "연속 처치" if d.kos >= 3 else "반사 처치" if d.bank_kill else "탄막 돌파" if bull else "전멸" if clean and d.kos else ""
 	if why:
-		prize = {"why": why, "until": time + 1.05}
-		add_score(150)
+		var bonus := 450 if daily_rule() == "trick" else 150
+		prize = {"why": why, "until": time + 1.05, "n": bonus, "head": "완벽한 돌진"}
+		add_score(bonus)
 		if charges < slots():
 			refill += delay() * (.35 if levels[13] else .18)
 			if refill >= delay():
@@ -890,6 +1130,13 @@ func _melee_step(e: Foe, moving: bool) -> void:
 	e.struck = time
 	act("slash", e.x, e.y, {"a": e.angle, "r": far, "col": "#ff7a5c"})
 	sample("metal_01" if e.type == 6 else "blade_01", .09, .85)
+	# The drum monkey's cymbals send a ring out along the ground. Dash through it or stay out of reach.
+	if e.type == 3:
+		var q := Timed.new(e.x, e.y)
+		q.t = far
+		quakes.append(q)
+		shake = maxf(shake, 4)
+		sample("thud3", .16, .9)
 	e.swing = false
 	e.t = maxf(1.6, e.cd)
 
@@ -959,6 +1206,23 @@ func _step_slam(e: Foe, dt: float, moving: bool) -> void:
 
 
 ## Half a turn takes 1.7 seconds in all, long enough to dash past and strike the back. Angry, about one.
+## What the boss does next and how much of the wait is left, 1 to 0. Only for the picture.
+func boss_next(e: Foe) -> Array:
+	if e.dazed > 0:
+		return ["빈틈!", clampf(e.dazed / SLAM_DAZE, 0, 1)]
+	if e.leap or e.warp:
+		return ["순간이동", 0.0]
+	if e.slam:
+		return ["내려찍기", 0.0]
+	if e.guard:
+		if e.rage and e.slam_wait < e.t:
+			return ["내려찍기", clampf(e.slam_wait / SLAM_EVERY, 0, 1)]
+		return ["탄환", clampf(e.t / maxf(e.cd, .9), 0, 1)]
+	if e.bomb:
+		return ["폭탄 둘" if e.rage else "폭탄", clampf(e.t / 2.25, 0, 1)]
+	return ["탄환", clampf(e.t / 2.25, 0, 1)]
+
+
 func _swing_guard(e: Foe, dt: float) -> void:
 	if not e.turning:
 		return
@@ -989,6 +1253,8 @@ func _patrol(e: Foe, dt: float) -> void:
 	var side: float = e.side * STRAFE[k] * cos(e.stride * 1.65)
 	var x := e.x
 	var y := e.y
+	if e.rank == 1:
+		dt *= FAST_ELITE
 	e.x += dt * (side if k == 12 else (dx * forward - dy * side) / r)
 	e.y += dt * (0.0 if k == 12 else (dy * forward + dx * side) / r)
 	keep(e, 53 if e.guard else 42 if k == 6 else 0)
@@ -1106,7 +1372,8 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 			e.rush = null
 			e.struck = time - .2
 			e.t = e.cd
-			if e.mini:
+			# A big train, or a hurt one, runs twice and then stands dazed.
+			if e.mini or e.h * 2 <= e.full:
 				e.second = not e.second
 				if e.second:
 					e.t = .9
@@ -1159,6 +1426,11 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 			hurt(moving, foe_name(e) + "의 폭발", target)
 		act("blast", target.x, target.y, {"r": 82.0, "col": "#a66bf0" if k == 4 else "#ff8a3c"})
 		shake = maxf(shake, 6)
+		# The frog's landing hurts its friends too, so luring it over a crowd pays.
+		if k == 7:
+			for o in foes:
+				if o != e and o.h > 0 and o.type != 4 and span(o, target) <= 82 + o.r * .5:
+					harm(o, 1, target)
 		if k == 4 and e.echo:
 			if span(p, e.echo) <= 82:
 				hurt(moving, foe_name(e) + "의 폭발", e.echo)
@@ -1195,6 +1467,13 @@ func _field_step(dt: float, moving: bool) -> void:
 			hurt(moving, "고무 악어의 물웅덩이", o, true)
 			o.tick = 0
 	pools = pools.filter(func(o: Pool) -> bool: return o.t > 0)
+	for q in quakes:
+		var was := q.t
+		q.t += QUAKE_SPEED * dt
+		var d := span(q, p)
+		if d > was - QUAKE_BAND and d < q.t + QUAKE_BAND and d <= QUAKE_REACH + QUAKE_BAND:
+			hurt(moving, "북치는 원숭이의 충격파", q)
+	quakes = quakes.filter(func(q: Timed) -> bool: return q.t < QUAKE_REACH)
 
 
 # Walls that rise mid-fight, fire, and the twin dash
@@ -1415,6 +1694,8 @@ func update(dt: float) -> void:
 			rest_now()
 	if not dash and gems.any(func(g: Gem) -> bool: return time - g.at >= g.span and span(g, p) <= width() + 11):
 		collect()
+	if chest_due and not dash and not drag and mode == "rest":
+		open_chest()
 	if stock and not dash:
 		choose()
 
@@ -1510,9 +1791,22 @@ func _bounce(seg: Seg) -> void:
 		haptic(7)
 	if levels[3] and seg.wall:
 		shoot()
+	if power() == 6 and seg.wall and not dash.fired:
+		dash.fired = true
+		shoot(1)
 
 
 func _land() -> void:
+	# The dinosaur lands with a stomp after any dash that struck someone.
+	if power() == 4 and dash.contacts:
+		shake = maxf(shake, 7)
+		beep(120, 40, .25)
+		for e in foes:
+			if e.h > 0 and span(p, e) < STOMP_R + e.r:
+				harm(e, 1, p)
+		var thump := add_fx("ring", p.x, p.y)
+		thump.col = "#9fe36b"
+		thump.r = STOMP_R
 	if levels[1]:
 		impact(p.x, p.y, levels[1], GOLD)
 		beep(170, 50, .23)
@@ -1552,6 +1846,9 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 		e.pop -= dt
 	if e.enter > 0:
 		e.enter -= dt
+	if e.gold:
+		_step_gold(e, dt, moving)
+		return
 	if e.rage and e.guard:
 		_step_slam(e, dt, moving)
 		if e.dazed > 0:

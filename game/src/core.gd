@@ -21,7 +21,7 @@ const DEATH_TIME := 1.6
 const BASE_REACH := 900.0
 const SKIP_RANK := 4
 ## Dash trail looks: name, price. Only the picture changes.
-const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150]]
+const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150], ["비눗방울", 170], ["스프링클", 200]]
 const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
 const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 
@@ -29,17 +29,22 @@ const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 const LIMIT := [4, 5, 4, 5, 0, 2, 0, 4, 1, 4, 3, 1, 1, 1, 1]
 const AUGMENTS := ["도탄", "별의 폭발", "거대화", "별똥별", "", "강타", "", "질풍", "분신", "황금 반사", "유령 걸음", "당구왕", "약점 간파", "완벽한 일격", "불길"]
 
-## name, sprite, price, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning.
+## name, sprite, price, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning,
+## 4 landing stomp, 5 six hearts, 6 a homing shot off the first wall, 7 more gold.
 const CAST := [
 	["오리", "duck", 0, "벽에 튕길수록 다음 타격이 강해져요", 2],
 	["곰돌이", "bear", 60, "적 20명마다 하트를 떨어뜨려요", 1],
 	["비행기", "plane", 130, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
 	["블록 골렘", "robot", 210, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
-	# The last four borrow a power until they get their own.
-	["공룡", "dino", 210, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
-	["코끼리", "elephant", 60, "적 20명마다 하트를 떨어뜨려요", 1],
-	["병정", "soldier", 130, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
-	["덤프트럭", "truck", 100, "벽에 튕길수록 다음 타격이 강해져요", 2]]
+	["공룡", "dino", 210, "적을 맞히고 착지하면 쿵! 곁의 적도 다쳐요", 4],
+	["코끼리", "elephant", 60, "하트 6칸으로 시작해요", 5],
+	["병정", "soldier", 130, "처음 벽에 튕길 때 유도탄을 쏴요", 6],
+	["덤프트럭", "truck", 100, "골드를 25% 더 실어 와요", 7]]
+const STOMP_R := 74.0
+## The golden teeth: how long it stays, how fast it runs, what it pays.
+const GOLD_STAY := 7.0
+const GOLD_SPEED := 92.0
+const GOLD_PRIZE := 12
 
 const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike"]
 ## Toy names. Types keep their old numbers so saves, logs and rules do not move. See 몬스터_기획.md.
@@ -57,7 +62,7 @@ const KINDS := {
 	13: ["팽이", "#c5ef8a", 3.9]}
 ## One line shown under the name on the wave a kind first comes in.
 const KIND_TIPS := {
-	5: "줄을 긋고 나서 달려와요", 6: "앞은 막혀요. 등을 노려요", 7: "표시한 곳에 뛰어내려요",
+	5: "줄을 긋고 나서 달려와요", 6: "앞은 막혀요. 등을 노려요", 7: "표시한 곳에 뛰어내려요. 적도 다쳐요",
 	8: "물웅덩이에 서 있으면 다쳐요", 9: "다섯 발을 연달아 쏴요", 10: "곁의 적을 지켜요. 먼저 깨요",
 	11: "터지면 곁의 적도 다쳐요", 12: "둘을 한 번에 맞혀야 해요", 13: "한 번 튕겨 멈춘 뒤에 맞아요"}
 const INTRO := {2: 6, 3: 11, 4: 5, 6: 10, 7: 13, 8: 12, 9: 8, 11: 7, 12: 9}
@@ -83,6 +88,12 @@ class Aim extends Pt:
 
 class Timed extends Pt:
 	var t := 0.0
+
+
+## The drum monkey's shockwave reaches this far, at this speed, and hurts within this band of its edge.
+const QUAKE_REACH := 150.0
+const QUAKE_SPEED := 300.0
+const QUAKE_BAND := 13.0
 
 
 class Foe extends Pt:
@@ -127,10 +138,19 @@ class Foe extends Pt:
 	var slam_wait := 0.0
 	## The toy box boss below half life throws a second bomb here, behind the player.
 	var echo: Pt
+	## A golden wind-up teeth runs from the player and slips away when this runs out.
+	var gold := false
+	var flee := 0.0
+	## A crowned elite: twice the life, three times the gold.
+	var elite := false
+	## Which elite: 0 gold crown, 1 fast (blue crown, walks half again as fast),
+	## 2 tough (purple crown, a shell that shrugs off the first hit).
+	var rank := 0
+	var shell := false
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
-		for key in ["type", "mini", "guard", "t", "h", "full", "r", "cd", "angle", "stride", "side", "blink", "kick", "bomb"]:
+		for key in ["type", "mini", "guard", "t", "h", "full", "r", "cd", "angle", "stride", "side", "blink", "kick", "bomb", "gold", "elite", "rank", "shell"]:
 			o.set(key, get(key))
 		return o
 
@@ -264,6 +284,7 @@ class Dash:
 	var steps := 0
 	var contacts := 0
 	var pos := 0.0
+	var fired := false
 
 
 class Clone extends Pt:
@@ -357,9 +378,34 @@ var gear_aug := -1
 var daily_day := -1
 var daily_best := 0
 var daily_paid := false
+## Days in a row the challenge was cleared, and the last day it was.
+var daily_streak := 0
+var daily_last_win := 0
 ## Lifetime counts for achievements, and the achievements already paid.
 var life_kills := 0
 var life_bosses := 0
+var life_dodges := 0
+var life_elites := 0
+## Today's three missions: which day, how far each has got, and which have paid.
+var mission_day := 0
+var mission_got: Array = [0, 0, 0]
+var mission_paid: Array = [false, false, false]
+## id, short name, goal. Combo and wave count the best reached, the rest add up over the day.
+const MISSIONS := [["kills", "처치", 120], ["elites", "엘리트", 3], ["combo", "콤보", 8], ["wave", "웨이브", 10],
+	["dodges", "회피", 3], ["chests", "상자", 2], ["bosses", "보스", 1]]
+const MISSION_GOLD := 20
+var life_chests := 0
+## The most augment pairs held at once in any run.
+var best_pairs := 0
+## The furthest wave each hero has reached.
+var hero_best: Array = [0, 0, 0, 0, 0, 0, 0, 0]
+const HERO_GOAL := 10
+const HERO_PRIZE := 30
+## From this wave, every eighth ordinary enemy wears a crown.
+const ELITE_FROM := 8
+const FAST_ELITE := 1.5
+const ELITE_EVERY := 8
+var spawned := 0
 var best_combo := 0
 var daily_wins := 0
 var feats_paid: Array = []
@@ -422,6 +468,8 @@ var foes: Array[Foe] = []
 var shots: Array[Shot] = []
 var portals: Array[Portal] = []
 var pools: Array[Pool] = []
+## Rings that spread from the drum monkey's slam. r is the radius now.
+var quakes: Array[Timed] = []
 var items: Array[Item] = []
 var gems: Array[Gem] = []
 var pulls: Array[Pull] = []
@@ -445,6 +493,37 @@ var combo: Dictionary = {}
 var stamp_time := 0.0
 var pierce: Dictionary = {}
 var prize: Dictionary = {}
+## The total a finished combo earned, shown briefly where the combo bar was.
+var combo_sum: Dictionary = {}
+## Crowns knocked off fallen elites, flying for a moment.
+var crowns: Array = []
+## The most one combo earned this run.
+var sum_best := 0
+## The best score before this run, so the result screen can tell a new record.
+var high_before := 0
+var cheered := false
+## Free redraws of the augment cards left this run.
+var rerolls := 0
+const REROLLS := 1
+const COMBO_SUM := 3
+## The last dodge at the last moment, and how many this run.
+var dodge_at := -9.0
+var dodges := 0
+const DODGE_SCORE := 40
+## From this many kills in a row the field glows.
+const BIG_COMBO := 10
+## Whether this wave has cost a heart, and how many waves this run did not.
+var wave_hurt := false
+var clean_waves := 0
+var clean_run := 0
+const CLEAN_STEPS := 5
+const CLEAN_SCORE := 30
+const CLEAN_GOLD := 3
+## A beaten boss leaves a chest to open between waves. Choices below zero are chests.
+var chest_due := false
+const CHEST_GOLD := -1
+const CHEST_HEART := -2
+const CHEST_LEVEL := -3
 var land: Dictionary = {}
 var msg: Dictionary = {}
 var flash := 0.0
@@ -495,7 +574,22 @@ func delay_at(lv: int, who: int) -> float:
 
 
 func delay() -> float:
-	return delay_at(levels[7], hero)
+	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0)
+
+
+## Today's challenge rule in this run, or "" outside the challenge.
+func daily_rule() -> String:
+	return run_kit.get("daily", {}).get("rule", "")
+
+
+## Every fifth wave has a boss. The boss rush challenge puts one in every wave.
+func boss_wave(n: int) -> bool:
+	return n % 5 == 0 or daily_rule() == "boss"
+
+
+## Which boss: the wind-up king on waves 5, 15, 25, and in a boss rush on odd waves.
+static func guard_wave(n: int) -> bool:
+	return n % 10 == 5 if n % 5 == 0 else n % 2 == 1
 
 
 func hero_size() -> float:
@@ -555,7 +649,30 @@ func note(t: String, col := GOLD, line := "", hold := 1.0) -> void:
 
 
 func add_score(n: float) -> void:
-	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) * run_kit.get("mult", 1.0) + .5)
+	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) * run_kit.get("mult", 1.0) * (1 + PAIR_SCORE * pairs_done()) + .5)
+
+
+## Augments that suit each other. Holding both adds score.
+const PAIRS := [[0, 11], [1, 2], [3, 9], [7, 14], [5, 13], [8, 12]]
+const PAIR_SCORE := .05
+
+
+func pairs_done() -> int:
+	var n := 0
+	for pair in PAIRS:
+		if levels.size() > pair[1] and levels[pair[0]] > 0 and levels[pair[1]] > 0:
+			n += 1
+	return n
+
+
+## The augment already held that k would pair with, or -1.
+func pair_of(k: int) -> int:
+	for pair in PAIRS:
+		if pair.has(k):
+			var other: int = pair[1] if pair[0] == k else pair[0]
+			if levels[other] > 0:
+				return other
+	return -1
 
 
 ## 1 to 0 over a short wobble, shared by anything that eases in and out.
@@ -584,6 +701,10 @@ func load_save() -> void:
 	if v.get("stats") is Dictionary:
 		life_kills = whole(v.stats.get("kills"))
 		life_bosses = whole(v.stats.get("bosses"))
+		life_dodges = whole(v.stats.get("dodges"))
+		life_elites = whole(v.stats.get("elites"))
+		life_chests = whole(v.stats.get("chests"))
+		best_pairs = whole(v.stats.get("pairs"))
 		best_combo = whole(v.stats.get("combo"))
 		daily_wins = whole(v.stats.get("dailies"))
 	if v.get("feats") is Array:
@@ -593,12 +714,24 @@ func load_save() -> void:
 	if v.get("trails") is Array:
 		trails_owned = range(TRAILS.size()).filter(func(i: int) -> bool: return i == 0 or v.trails.has(float(i)))
 	trail_style = whole(v.get("trail"))
+	if v.get("heroes") is Array:
+		for i in mini(v.heroes.size(), hero_best.size()):
+			hero_best[i] = whole(v.heroes[i])
 	if not trails_owned.has(trail_style):
 		trail_style = 0
+	if v.get("missions") is Dictionary:
+		mission_day = whole(v.missions.get("day"))
+		for i in 3:
+			if v.missions.get("got") is Array and v.missions.got.size() > i:
+				mission_got[i] = whole(v.missions.got[i])
+			if v.missions.get("paid") is Array and v.missions.paid.size() > i:
+				mission_paid[i] = is_same(v.missions.paid[i], true)
 	if v.get("daily") is Dictionary:
 		daily_day = whole(v.daily.get("day"))
 		daily_best = whole(v.daily.get("best"))
 		daily_paid = is_same(v.daily.get("paid"), true)
+		daily_streak = whole(v.daily.get("streak"))
+		daily_last_win = whole(v.daily.get("won"))
 	if v.has("aug"):
 		var aug := whole(v.aug)
 		if aug < LIMIT.size() and LIMIT[aug] > 0:
@@ -630,13 +763,19 @@ func write_json(path: String, data: Dictionary) -> void:
 func save() -> void:
 	high = maxi(high, score)
 	best = maxi(best, 0 if first else room)
+	# Daily runs start part way in, so they do not count here.
+	if not run_kit.has("daily"):
+		hero_best[hero] = maxi(hero_best[hero], 0 if first else room)
 	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
 	if gear_aug >= 0:
 		data.aug = gear_aug
-	data.stats = {"kills": life_kills, "bosses": life_bosses, "combo": best_combo, "dailies": daily_wins}
+	data.stats = {"kills": life_kills, "bosses": life_bosses, "dodges": life_dodges, "elites": life_elites, "chests": life_chests, "pairs": best_pairs, "combo": best_combo, "dailies": daily_wins}
 	data.feats = feats_paid
 	data.trails = trails_owned
 	data.trail = trail_style
+	data.heroes = hero_best
+	if mission_day > 0:
+		data.missions = {"day": mission_day, "got": mission_got, "paid": mission_paid}
 	if daily_day > 0:
-		data.daily = {"day": daily_day, "best": daily_best, "paid": daily_paid}
+		data.daily = {"day": daily_day, "best": daily_best, "paid": daily_paid, "streak": daily_streak, "won": daily_last_win}
 	write_json(save_path, data)

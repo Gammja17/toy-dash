@@ -18,8 +18,20 @@ func put(path: String, text: String) -> void:
 	file.store_string(text)
 
 
+## Every check runs on the same day and clock, so daily missions and challenges never
+## depend on when the checks are run. Pass -- --day=N to try another day.
+func test_day() -> int:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--day="):
+			return int(a.trim_prefix("--day="))
+	return 20500
+
+
 func fresh() -> Node2D:
 	var game: Node2D = load("res://tests/replay.gd").new()
+	var day := test_day()
+	game.day_now = func() -> int: return day
+	game.local_now = func() -> float: return day * 86400.0 + 13 * 3600 + 20 * 60
 	game.prepare({})
 	game.save_path = SAVE
 	game.board_path = BOARD
@@ -118,6 +130,315 @@ func _ready() -> void:
 	g = fresh()
 	g.start({})
 	g.first = false
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.enemy(3, 210, 487, 0)
+	g.foes[0].swing = true
+	g.inv = 0
+	var hearts: int = g.hp
+	for i in 60:
+		g.frame(.016)
+	expect("the drum monkey's ring reaches past its swing", g.hp == hearts - 1 and g.p.y - 487 > 86)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 2
+	g.next_wave()
+	var cash1: int = g.bank
+	g.rest_now()
+	expect("a wave with no hearts lost pays extra", g.clean_waves == 1 and g.bank == cash1 + 2 + g.CLEAN_GOLD)
+	g.next_wave()
+	g.hurt(false, "test", g.p)
+	cash1 = g.bank
+	g.rest_now()
+	expect("a scratched wave does not", g.clean_waves == 1 and g.bank == cash1 + 2)
+	for i in 3:
+		g.next_wave()
+		cash1 = g.bank
+		g.rest_now()
+	expect("clean waves in a row pay more", g.clean_run == 3 and g.bank == cash1 + 2 + g.CLEAN_GOLD + 2)
+	g.next_wave()
+	g.inv = 0
+	g.hurt(false, "test", g.p)
+	g.rest_now()
+	expect("a lost heart ends the run of clean waves", g.clean_run == 0 and g.clean_waves == 4)
+	g.room = 8
+	g.next_wave()
+	var cash3: int = g.bank
+	g.next_wave()
+	expect("a hero's first wave 10 pays once", g.bank >= cash3 + g.HERO_PRIZE and g.hero_best[g.hero] == 10)
+	g.room = 8
+	g.next_wave()
+	cash3 = g.bank
+	g.next_wave()
+	expect("and only once", g.bank < cash3 + g.HERO_PRIZE)
+	g.spawned = 0
+	g.room = 9
+	g.foes.clear()
+	for i in 8:
+		g.enemy(1, 100 + i * 25, 300, 5)
+	var crowned: Array = g.foes.filter(func(o): return o.elite)
+	expect("every eighth enemy from wave 8 wears a crown", crowned.size() == 1 and crowned[0].full == 2 * g.foes[0].full)
+	var cash4: int = g.bank
+	g.harm(crowned[0], crowned[0].h, g.p)
+	expect("and pays more", g.bank >= cash4 + 3)
+	expect("and its crown flies off", g.crowns.size() == 1)
+	g.tick_chain(1.0)
+	expect("then is gone", g.crowns.is_empty())
+	g.foes.clear()
+	var ranks: Array = []
+	for i in 24:
+		g.enemy(1, 100 + (i % 8) * 25, 300, 5)
+	for o in g.foes:
+		if o.elite:
+			ranks.append(o.rank)
+	expect("elites come in three kinds", ranks.size() == 3 and ranks.has(0) and ranks.has(1) and ranks.has(2))
+	var tough = g.foes.filter(func(o): return o.elite and o.rank == 2)[0]
+	var tough_h: int = tough.h
+	g.harm(tough, 1, Core.Pt.new(tough.x, tough.y + 60))
+	expect("a tough elite's shell takes the first hit", tough.h == tough_h and not tough.shell)
+	g.harm(tough, 1, Core.Pt.new(tough.x, tough.y + 60))
+	expect("then it gets hurt", tough.h == tough_h - 1)
+	g.foes.clear()
+	g.combo = {}
+	g.combo_sum = {}
+	var foes3: Array = []
+	for i in 4:
+		g.enemy(1, 120 + i * 40, 420, 5)
+		foes3.append(g.foes[-1])
+	var score3: int = g.score
+	for o in foes3:
+		g.harm(o, o.h, g.p)
+	g.tick_chain(g.WINDOW_TIME + .1)
+	expect("a finished combo shows what it earned", g.combo_sum.get("n", 0) == 4 and g.combo_sum.gain == g.score - score3)
+	expect("and the run keeps its best", g.sum_best >= g.combo_sum.gain)
+	g.rerolls = 1
+	g.mode = "play"
+	g.rank = 5
+	g.stock = 1
+	g.choose()
+	var first3: Array = g.choices.duplicate()
+	expect("the cards can be drawn again once", g.can_reroll())
+	g.reroll()
+	expect("into three other cards", g.choices.size() == 3 and not g.choices.any(func(i): return first3.has(i)) and not g.can_reroll())
+	g.take(g.choices[0])
+	var hp5: int = g.hp
+	g.hp = 1
+	g.mode = "play"
+	g.beat_at = 0
+	var beats0: int = g.beats
+	for i in 30:
+		g.step_sound(.1)
+	expect("the last heart beats about once a second", g.beats - beats0 == 3)
+	g.hp = hp5
+	for i in g.levels.size():
+		g.levels[i] = 0
+	g.levels[0] = 1
+	expect("a held augment marks its partner card", g.pair_of(11) == 0 and g.pair_of(2) == -1 and g.pairs_done() == 0)
+	g.run_kit = {}
+	var plain: int = g.score
+	g.add_score(1000)
+	plain = g.score - plain
+	g.levels[11] = 1
+	var score7: int = g.score
+	g.add_score(1000)
+	expect("a finished pair adds score", g.pairs_done() == 1 and g.score - score7 == roundi(plain * 1.05))
+	expect("the pause screen names the pair", "도탄+당구왕" in g.pair_line() and "+5%" in g.pair_line())
+	g.levels[0] = 0
+	g.levels[11] = 0
+	g.high_before = 5000
+	g.score = 6000
+	g.run_kit = {}
+	expect("a higher score than before is a new record", g.new_record())
+	g.high_before = 0
+	expect("but not on the very first run", not g.new_record())
+	g.local_now = func() -> float: return 20000 * 86400.0 + 13 * 3600 + 20 * 60
+	expect("the daily card counts down to the next day", g.daily_left() == "새 도전까지 10시간 40분")
+	g.local_now = func() -> float: return 20001 * 86400.0 - 30
+	expect("down to the last minute", g.daily_left() == "새 도전까지 1분")
+	g.sound = true
+	var buzz0: int = g.buzzes
+	g.buzz(70)
+	g.sound = false
+	g.buzz(70)
+	expect("phones buzz only while sound is on", g.buzzes == buzz0 + 1)
+	g.sound = true
+	var mday := 20000
+	while not g.missions_of(mday).has(1):
+		mday += 1
+	g.day_now = func() -> int: return mday
+	var picks: Array = g.missions_of(mday)
+	expect("three different missions a day", picks.size() == 3 and picks[0] != picks[1] and picks[1] != picks[2] and picks[0] != picks[2] and picks == g.missions_of(mday))
+	g.first = false
+	g.missions_today()
+	var slot: int = picks.find(1)
+	var cash5: int = g.bank
+	for i in 4:
+		g.mission("elites", 1)
+	expect("a mission pays once when done", g.mission_paid[slot] and g.mission_got[slot] == 3 and g.bank == cash5 + g.MISSION_GOLD)
+	g.day_now = func() -> int: return mday + 1
+	g.missions_today()
+	expect("a new day brings fresh missions", not g.mission_paid.has(true) and g.mission_got == [0, 0, 0])
+	expect("the pause screen sums up the run", "무사 통과 4" in g.run_line() and not "회피" in g.run_line())
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 4
+	g.next_wave()
+	g.rest_now()
+	g.frame(.016)
+	expect("a beaten boss leaves three chests", g.mode == "pick" and g.choices == [g.CHEST_GOLD, g.CHEST_HEART, g.CHEST_LEVEL])
+	var cash2: int = g.bank
+	g.take(g.CHEST_GOLD)
+	expect("the gold chest pays", g.mode == "rest" and g.bank >= cash2 + 30)
+	g.hp = g.cap
+	g.open_reward(g.CHEST_HEART)
+	expect("the heart chest grows a full bar", g.cap == 6 and g.hp == 6)
+	var stock0: int = g.stock
+	g.open_reward(g.CHEST_LEVEL)
+	expect("the level chest gives one more augment", g.stock == stock0 + 1)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 9
+	g.next_wave()
+	g.foes.clear()
+	g.enemy(4, 210, 300, 2)
+	var toybox: Variant = g.foes[0]
+	toybox.bomb = true
+	expect("the toy box shows its bomb coming", g.boss_next(toybox)[0] == "폭탄")
+	toybox.bomb = false
+	expect("then its bullets", g.boss_next(toybox)[0] == "탄환")
+	toybox.dazed = 1
+	expect("and a dizzy boss shows an opening", g.boss_next(toybox)[0] == "빈틈!")
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 4
+	var score0: int = g.score
+	var life: int = g.hp
+	g.hurt(true, "test", g.p)
+	expect("a blow mid-dash is a dodge that scores", g.hp == life and g.dodges == 1 and g.score - score0 == g.DODGE_SCORE * 4 * g.run_kit.get("mult", 1.0))
+	g.hurt(true, "test", g.p)
+	expect("only once a second", g.dodges == 1)
+	expect("dodges add up over all runs", g.life_dodges == 1 and g.feat_value("dodges") == 1)
+	g.time += 2
+	g.hurt(true, "test", null, false, 1.0)
+	expect("bullets do not count", g.dodges == 1)
+	g.run_kit = {"daily": {"rule": "trick"}}
+	g.dash = Core.Dash.new()
+	g.dash.kos = 3
+	g.finish_dash()
+	expect("the trick bonus shows what it pays", g.prize.n == 450)
+	g.run_kit = {}
+	g.dash = null
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.hp = 99
+	g.enemy(7, 210, 250, 5)
+	g.enemy(1, g.p.x + 30, g.p.y - 20, 5)
+	g.enemy(1, 60, 250, 5)
+	var frog: Variant = g.foes[0]
+	var near_one: Variant = g.foes[1]
+	var far_one: Variant = g.foes[2]
+	near_one.h = 1
+	frog.t = 0
+	for i in 200:
+		g.frame(.016)
+		if near_one.h <= 0:
+			break
+	expect("a frog's landing hurts the foes it lands on", near_one.h <= 0 and far_one.h > 0)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 3
+	g.next_wave()
+	var golds: Array = g.foes.filter(func(o): return o.gold)
+	expect("a golden teeth comes on wave 4", golds.size() == 1)
+	var goldie: Variant = golds[0]
+	var far0: float = g.span(goldie, g.p)
+	for i in 60:
+		g.frame(.016)
+	expect("it keeps away from the player, inside the walls", g.span(goldie, g.p) > 150 and goldie.y >= 220 and goldie.y <= 610)
+	g.hp = 99
+	var kills0: int = g.kills
+	for i in 400:
+		g.frame(.016)
+	expect("and slips away uncaught", not g.foes.has(goldie) and g.kills == kills0)
+	g.room = 6
+	g.next_wave()
+	goldie = g.foes.filter(func(o): return o.gold)[0]
+	var cash0: int = g.bank
+	g.harm(goldie, 2, g.p)
+	expect("catching it pays", g.bank >= cash0 + g.GOLD_PRIZE)
+	drop(g)
+	g = fresh()
+	g.life_kills = 40
+	g.best_combo = 1
+	g.best = 1
+	g.feats_paid = []
+	expect("the result screen points to the closest achievement", g.feat_next()[0] == "k50" and g.feat_line() == "다음 업적  첫 사냥  40 / 50")
+	g.life_kills = 50
+	expect("or to rewards waiting", g.feat_line() == "받을 업적 보상 1개")
+	g.life_kills = 0
+	expect("boss banners name the boss", g.boss_intro(5)[0] == "태엽 왕" and g.boss_intro(10)[0] == "장난감 상자" and g.boss_intro(13)[0] == "큰 꼬마 기차" and g.boss_intro(8)[1] != "")
+	g.hero = 5
+	g.start({})
+	expect("the elephant starts with six hearts", g.cap == 6 and g.hp == 6)
+	g.hero = 7
+	g.start({})
+	var coins: int = g.bank
+	g.pay(4)
+	expect("the dump truck carries a quarter more gold", g.bank == coins + 5)
+	g.hero = 4
+	g.start({})
+	g.first = false
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.enemy(1, g.p.x + 60, g.p.y, 3)
+	g.enemy(1, g.p.x - 200, g.p.y - 200, 3)
+	g.dash = Core.Dash.new()
+	g.dash.contacts = 1
+	g._land()
+	expect("the dinosaur's stomp hits only the close foe", g.foes[0].h <= 0 and g.foes[1].h > 0)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.enemy(5, 210, 250, .5)
+	var train: Variant = g.foes[0]
+	train.h = 1
+	g.hp = 99
+	var runs := 0
+	var dazed_after := false
+	var rushing := false
+	for i in 500:
+		g.frame(.016)
+		if train.rush and not rushing:
+			runs += 1
+		rushing = train.rush != null
+		if runs == 2 and not rushing and train.dazed > 0:
+			dazed_after = true
+	expect("a hurt train runs twice in a row, then stands dazed", runs >= 2 and dazed_after)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
 	g.room = 9
 	g.next_wave()
 	for i in 80:
@@ -146,6 +467,22 @@ func _ready() -> void:
 	for day in range(20000, 20060):
 		rules[g.daily_of(day).rule] = true
 	expect("every rule comes up", rules.size() == g.DAILY_RULES.size())
+	var slow: float = g.delay()
+	g.run_kit = {"daily": {"rule": "quick"}}
+	expect("the quick rule halves the charge time", is_equal_approx(g.delay(), slow * .5))
+	g.run_kit = {"daily": {"rule": "trick"}, "mult": 1.0}
+	g.dash = Core.Dash.new()
+	g.dash.kos = 3
+	var had: int = g.score
+	g.finish_dash()
+	expect("the trick rule triples the trick bonus", g.score - had == 450)
+	g.dash = null
+	g.run_kit = {"daily": {"rule": "boss"}, "mult": 1.0}
+	expect("the boss rush puts a boss in every wave", g.boss_wave(7) and g.boss_wave(8) and g.guard_wave(7) and not g.guard_wave(8) and g.boss_intro(8, true)[0] == "장난감 상자")
+	g.run_kit = {}
+	expect("and only in the boss rush", not g.boss_wave(7) and g.boss_wave(10) and g.boss_intro(8)[0] == "큰 " + g.KINDS[9][0])
+	g.run_kit = {}
+	g.dash = null
 	g.bank = 7
 	g.begin_daily()
 	expect("the challenge is free and starts on its wave", g.bank == 7 and g.room == d.start and not g.first and g.mode == "play")
@@ -167,6 +504,15 @@ func _ready() -> void:
 	g.day_now = func() -> int: return 20801
 	g.daily_today()
 	expect("a new day opens a new prize", not g.daily_paid and g.daily_best == 0)
+	expect("the next day in a row pays more", g.daily_run() == 1 and g.daily_prize() == g.DAILY_PRIZE + g.DAILY_STEP)
+	var cash: int = g.bank
+	g.begin_daily()
+	g.room = g.run_kit.daily.goal - 1
+	g.next_wave()
+	expect("clearing it makes a streak of two", g.daily_streak == 2 and g.bank == cash + g.DAILY_PRIZE + g.DAILY_STEP)
+	g.day_now = func() -> int: return 20803
+	g.daily_today()
+	expect("a missed day ends the streak", g.daily_run() == 0 and g.daily_prize() == g.DAILY_PRIZE)
 	drop(g)
 	clear()
 	put(SAVE, "{\"bank\":10,\"owned\":[0,1,2,3],\"hero\":0,\"best\":6,\"high\":900}")
@@ -181,10 +527,18 @@ func _ready() -> void:
 	var foe: Variant = g.foes[0]
 	g.harm(foe, foe.h, Core.Pt.new(foe.x - 40, foe.y), true)
 	expect("kills and combos count for life", g.life_kills == 1 and g.best_combo >= 1)
+	g.life_dodges = 3
+	g.hero_best[2] = 14
+	g.life_elites = 4
+	g.life_chests = 2
+	g.best_pairs = 1
+	g.mission_day = 777
+	g.mission_got = [2, 0, 1]
+	g.mission_paid = [false, false, true]
 	g.save()
 	drop(g)
 	g = fresh()
-	expect("counts and paid achievements survive a restart", g.life_kills == 1 and g.feats_paid == ["w5"] and g.feats_ready() == 1)
+	expect("counts and paid achievements survive a restart", g.life_kills == 1 and g.life_dodges == 3 and g.hero_best[2] == 14 and g.life_elites == 4 and g.life_chests == 2 and g.best_pairs == 1 and g.mission_day == 777 and g.mission_got == [2, 0, 1] and g.mission_paid == [false, false, true] and g.feats_paid == ["w5"] and g.feats_ready() == 2)
 	drop(g)
 	put(SAVE, "{\"stats\":{\"kills\":-3,\"combo\":\"x\"},\"feats\":[5,null,\"w5\",\"w5\"]}")
 	g = fresh()
@@ -210,6 +564,7 @@ func _ready() -> void:
 	put(SAVE, "{\"trails\":[9,\"x\",3],\"trail\":5}")
 	g = fresh()
 	expect("unknown or unowned trails are dropped", g.trails_owned == [0, 3] and g.trail_style == 0)
+	expect("eight tail styles fit the shop", g.TRAILS.size() == 8 and g.trail_ink(6, 0, "#fff")[0] != g.trail_ink(7, 0, "#fff")[0])
 	drop(g)
 	clear()
 	put(BOARD, "{\"name\":5,\"runs\":[{\"score\":10,\"hero\":77},{\"score\":\"x\"},3,{\"name\":\"가나다라마바사아자차\",\"score\":50,\"wave\":2,\"hero\":1}]}")

@@ -137,6 +137,7 @@ func home_ui() -> void:
 		pen.text(TITLE[i], 210, 112 + 68 * i, 66, WHITE)
 	if best:
 		pen.text("최고 웨이브 %d     최고 점수 %d" % [best, high], 210, 240, 17, CREAM)
+		_mission_chips(264)
 	# The chosen character stands in the field. Tapping it opens the character shop.
 	down(85, 300, 250, 250)
 	var hop := absf(sin(ui_time * 2.2)) * 7
@@ -185,30 +186,42 @@ func _feat_row(f: Array, y: float) -> void:
 	var done: bool = have >= f[3]
 	var paid := feats_paid.has(f[0])
 	var ready: bool = done and not paid
-	var held := down(19, y, 382, 44)
-	pen.box(19, y, 382, 44, 13, ("#a4ebd266" if held else "#a4ebd238") if ready else "#0d1f2399", ICE if ready else "#ffffff22", 2 if ready else 1)
+	var held := down(19, y, 382, 37)
+	pen.box(19, y, 382, 37, 12, ("#a4ebd266" if held else "#a4ebd238") if ready else "#0d1f2399", ICE if ready else "#ffffff22", 2 if ready else 1)
 	if paid:
 		pen.alpha = .55
 	pen.save()
-	pen.translate(43, y + 22)
-	pen.scale(.5, .5)
+	pen.translate(43, y + 18.5)
+	pen.scale(.44, .44)
 	icon("cup", 0, 0, GOLD)
 	pen.restore()
-	fit(f[1], 66, y + 15, 16, 190, WHITE)
+	fit(f[1], 66, y + 12, 15, 190, WHITE)
 	var part := clampf(float(have) / f[3], 0, 1)
-	pen.box(66, y + 29, 150, 5, 2.5, "#35544b")
-	pen.box(66, y + 29, 150 * part, 5, 2.5, ICE if done else GOLD)
-	pen.text("%d/%d" % [mini(have, f[3]), f[3]], 224, y + 31, 12, "#b9cfc6", "left")
+	pen.box(66, y + 25, 150, 4, 2, "#35544b")
+	pen.box(66, y + 25, 150 * part, 4, 2, ICE if done else GOLD)
+	pen.text("%d/%d" % [mini(have, f[3]), f[3]], 224, y + 26, 12, "#b9cfc6", "left")
 	if paid:
-		pen.text("받음", 385, y + 22, 16, ICE, "right")
+		pen.text("받음", 385, y + 18.5, 15, ICE, "right")
 	elif ready:
-		pen.text("받기  %d G" % f[4], 385, y + 22, 17, GOLD, "right")
+		pen.text("받기  %d G" % f[4], 385, y + 18.5, 16, GOLD, "right")
 	else:
-		pen.text("%d G" % f[4], 385, y + 22, 16, "#d0e3d8", "right")
+		pen.text("%d G" % f[4], 385, y + 18.5, 15, "#d0e3d8", "right")
 	pen.alpha = 1
 	pen.restore()
 	if ready:
-		button(19, y, 382, 44, feat_claim.bind(f[0]))
+		button(19, y, 382, 37, feat_claim.bind(f[0]))
+
+
+## Today's three missions in a row of small chips.
+func _mission_chips(y: float) -> void:
+	var list := missions_today()
+	for i in 3:
+		var m: Array = MISSIONS[list[i]]
+		var x := 22.0 + i * 128
+		var done: bool = mission_paid[i]
+		pen.box(x, y, 120, 28, 14, "#1d4a3fe6" if done else "#0d1f23a6", ICE if done else null, 1.5)
+		var t := "%s 완료" % m[1] if done else "%s %d/%d" % [m[1], mission_got[i], m[2]]
+		fit(t, x + 60, y + 14, 14, 110, ICE if done else CREAM, "center")
 
 
 func feats_ui() -> void:
@@ -217,8 +230,8 @@ func feats_ui() -> void:
 	coin_text(18, 39)
 	pen.text("받은 보상 %d / %d" % [feats_paid.size(), FEATS.size()], 210, 88, 15, CREAM)
 	for i in FEATS.size():
-		_feat_row(FEATS[i], 108 + i * 49)
-	pill(110, 732, 200, 56, "돌아가기", go_home, false)
+		_feat_row(FEATS[i], 106 + i * 39)
+	pill(110, 740, 200, 52, "돌아가기", go_home, false)
 
 
 func open_daily() -> void:
@@ -263,17 +276,21 @@ func daily_ui() -> void:
 		icon(d.augs[0], 45, 308, ELEMENT[d.augs[0]])
 		icon(d.augs[1], 63, 308, ELEMENT[d.augs[1]])
 	else:
-		icon("dash" if d.rule == "dash" or d.rule == "crowd" else "gold" if d.rule == "rich" else "score", 53, 308, CREAM)
+		icon("dash" if d.rule in ["dash", "crowd", "quick"] else "gold" if d.rule == "rich" else "score", 53, 308, CREAM)
 	pen.text(d.title, 87, 294, 20, WHITE, "left")
 	var line: String = d.line if d.rule != "augs" else "%s, %s" % [AUGMENTS[d.augs[0]], AUGMENTS[d.augs[1]]]
 	fit(line, 87, 324, 15, 300, "#d0e3d8")
 	_daily_card(360, 84)
 	icon("gold", 53, 402, GOLD)
 	pen.text("웨이브 %d 도달" % d.goal, 87, 388, 20, WHITE, "left")
-	pen.text("하루 한 번 보상", 87, 418, 15, "#d0e3d8", "left")
-	pen.text("받음" if daily_paid else "%d G" % DAILY_PRIZE, 385, 402, 20, ICE if daily_paid else GOLD, "right")
+	var streak := daily_run()
+	pen.text("연속 성공 %d일" % streak if streak else "하루 한 번 보상", 87, 418, 15, GOLD if streak > 1 else "#d0e3d8", "left")
+	pen.text("받음" if daily_paid else "%d G" % daily_prize(), 385, 402, 20, ICE if daily_paid else GOLD, "right")
+	if not daily_paid and streak:
+		pen.text("이어 가면 +%d G" % (daily_prize() - DAILY_PRIZE), 385, 426, 13, GOLD, "right")
 	pen.text("오늘 최고 %s점" % commas(daily_best) if daily_best else "아직 도전 기록이 없어요", 210, 476, 17, CREAM)
-	unit(CAST[hero][1], 210, 572, 150)
+	pen.text(daily_left(), 210, 504, 14, "#9fc4b6")
+	unit(CAST[hero][1], 210, 580, 140)
 	pill(30, 640, 360, 78, "도전 시작", begin_daily)
 	pill(110, 732, 200, 56, "돌아가기", go_home, false)
 
@@ -491,6 +508,8 @@ func shop_ui() -> void:
 		pedestal(CAST[i][1], x + 44, y + 60, held or on)
 		fit(CAST[i][0], x + 88, y + 24, 19, 94, WHITE)
 		pen.text("돌진 %d회" % BASE_SLOTS[i], x + 88, y + 47, 13, "#b0d4c4", "left")
+		if hero_best[i]:
+			pen.text("W%d" % hero_best[i], x + 178, y + 47, 13, GOLD, "right")
 		pen.text("충전 %s초" % num(delay_at(0, i)), x + 88, y + 64, 13, "#b0d4c4", "left")
 		pen.text("선택 중" if on else "선택" if have else "%d G" % CAST[i][2], x + 88, y + 86, 16, ICE if have else GOLD, "left")
 		pen.restore()
@@ -574,21 +593,21 @@ func pick_trail(i: int) -> void:
 func _trail_shop() -> void:
 	for i in TRAILS.size():
 		@warning_ignore("integer_division")
-		var y := 168.0 + i / 2 * 112
+		var y := 166.0 + i / 2 * 86
 		var x := 17.0 + i % 2 * 197
 		var on := i == trail_style
 		var have := trails_owned.has(i)
-		var held := down(x, y, 189, 103)
-		pen.box(x, y, 189, 103, 14, "#3d6759" if held else "#315b49" if on else "#1c3933", ICE if on else GOLD if trail_buying == i else null, 2)
+		var held := down(x, y, 189, 80)
+		pen.box(x, y, 189, 80, 14, "#3d6759" if held else "#315b49" if on else "#1c3933", ICE if on else GOLD if trail_buying == i else null, 2)
 		pen.save()
-		pen.clip(x + 6, y + 6, 177, 91)
-		trail_sample(i, x + 14, y + 66, 158, 9)
+		pen.clip(x + 6, y + 6, 177, 68)
+		trail_sample(i, x + 14, y + 55, 158, 8)
 		pen.restore()
-		fit(TRAILS[i][0], x + 16, y + 26, 19, 90, WHITE)
+		fit(TRAILS[i][0], x + 16, y + 22, 18, 100, WHITE)
 		var state := "선택 중" if on else "선택" if have else "구매" if trail_buying == i else "%d G" % TRAILS[i][1]
-		pen.text(state, x + 173, y + 26, 16, ICE if have else GOLD, "right")
+		pen.text(state, x + 173, y + 22, 16, ICE if have else GOLD, "right")
 		pen.restore()
-		button(x, y, 189, 103, pick_trail.bind(i))
+		button(x, y, 189, 80, pick_trail.bind(i))
 	var show := trail_buying if trail_buying >= 0 else trail_style
 	pen.box(17, 512, 386, 96, 14, "#1c3933")
 	pen.save()
@@ -827,9 +846,58 @@ func _paused() -> void:
 	sound_switches()
 	pill(48, 547, 324, 55, "골드를 챙겨 돌아가기", give_up, false)
 	pen.text("획득 %d G     보유 %d G" % [earned, bank], 210, 640, 16, GOLD)
+	fit(run_line(), 210, 672, 15, 380, CREAM, "center")
+	if pairs_done():
+		fit(pair_line(), 210, 702, 14, 380, GOLD, "center")
+
+
+## The finished augment pairs and what they add.
+func pair_line() -> String:
+	var bits := []
+	for pair in PAIRS:
+		if levels[pair[0]] > 0 and levels[pair[1]] > 0:
+			bits.append("%s+%s" % [AUGMENTS[pair[0]], AUGMENTS[pair[1]]])
+	return "궁합 %s   점수 +%d%%" % ["  ".join(bits), roundi(PAIR_SCORE * 100 * pairs_done())]
+
+
+## This run so far, for the pause screen.
+func run_line() -> String:
+	var bits := ["처치 %d" % kills, "최고 %d콤보" % record]
+	if dodges:
+		bits.append("회피 %d" % dodges)
+	if clean_waves:
+		bits.append("무사 통과 %d" % clean_waves)
+	return "    ".join(bits)
+
+
+## Beat the old best score (not the very first run).
+func new_record() -> bool:
+	return high_before > 0 and score > high_before and not run_kit.get("daily", {}).size()
+
+
+## Paper bits drifting down behind a new record.
+func _confetti() -> void:
+	var cols := [GOLD, "#ff8f87", ICE, "#b8f28a", "#d3b6ff"]
+	for i in 34:
+		var h := fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
+		var x := 20 + h * 380 + 14 * sin(ui_time * (1.3 + h) + i)
+		var y := fposmod(ui_time * (70 + 60 * h) + i * 97, 760) + 110
+		pen.save()
+		pen.translate(x, y)
+		pen.rotate(ui_time * (2 + 3 * h) + i)
+		pen.scale(1, .35 + .65 * absf(sin(ui_time * 4 + i)))
+		pen.rect(-4, -6, 8, 12, cols[i % cols.size()])
+		pen.restore()
 
 
 func _result() -> void:
+	if new_record():
+		_confetti()
+		pen.box(148, 236, 124, 30, 15, "#ffcb70")
+		pen.text("최고 기록!", 210, 251, 16, "#26221c")
+		if not cheered:
+			cheered = true
+			chime([523, 659, 784, 1046, 1318], .08, .05)
 	pen.text("%d 점" % score, 210, 300, 41, GOLD)
 	var at := board_place()
 	var today: Dictionary = run_kit.get("daily", {})
@@ -837,8 +905,18 @@ func _result() -> void:
 	if at.size():
 		line = "%d위%s     " % [at.rank, " 신기록" if at.record else ""] + line
 	pen.text(line, 210, 347, 16, CREAM)
-	pen.text("처치 %d     돌진 %d     최고 %d콤보" % [kills, swipes, record], 210, 392, 17, WHITE)
-	pen.text("전투 %.1f초     획득 +%d G" % [run_time, earned], 210, 426, 16, ICE)
+	var stats := "처치 %d     돌진 %d     최고 %d콤보" % [kills, swipes, record]
+	if dodges:
+		stats = "처치 %d    돌진 %d    회피 %d    최고 %d콤보" % [kills, swipes, dodges, record]
+	fit(stats, 210, 392, 17, 380, WHITE, "center")
+	var bits := ["전투 %.1f초" % run_time]
+	if clean_waves:
+		bits.append("무사 통과 %d" % clean_waves)
+	if sum_best:
+		bits.append("한 콤보 +%s" % commas(sum_best))
+	bits.append("획득 +%d G" % earned)
+	var line2 := ("    " if bits.size() > 2 else "     ").join(bits)
+	fit(line2, 210, 426, 16, 380, ICE, "center")
 	if today.size() and not demise.size():
 		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 466, 16, GOLD)
 	if demise.size():
@@ -852,8 +930,9 @@ func _result() -> void:
 			tip = "%d위 %s까지 %d점" % [at.rank - 1, at.next.name, at.next.score - score + 1]
 		elif board_list(board_run.daily).size() > 1:
 			tip = "지금 1위예요. 자리를 지켜 보세요"
-		fit(tip, 210, 684, 18, 330, ICE, "center")
-	pen.text("보유 %d G" % bank, 210, 720, 18, GOLD)
+		fit(tip, 210, 696, 18, 330, ICE, "center")
+	pen.text(feat_line(), 210, 670, 15, ICE if feats_ready() else CREAM)
+	pen.text("보유 %d G" % bank, 210, 728, 18, GOLD)
 
 
 # Drawn over a frozen fight
@@ -921,6 +1000,9 @@ func _pick(k: int, y: float) -> void:
 func pick_ui() -> void:
 	var t := ui_time - reveal
 	pen.rect(0, 0, W, H, Color(6 / 255.0, 17 / 255.0, 20 / 255.0, .72 * clampf(t / .16, 0, 1)))
+	if choices.size() and choices[0] < 0:
+		_chest_ui(t)
+		return
 	pen.text("레벨 %d" % (rank - stock + 2), 210, 222, 17, GOLD)
 	pen.text("강화 선택", 210, 256, 30, WHITE)
 	for i in choices.size():
@@ -935,7 +1017,10 @@ func pick_ui() -> void:
 		pen.box(34, y, 352, 106, 18, tier + ("66" if held else "3d"), tier + "b0", 1.5)
 		icon(k, 75, y + 50, ELEMENT[k])
 		pen.text(AUGMENTS[k], 116, y + 26, 22, WHITE, "left")
-		pen.text("Lv.%d → %d" % [levels[k], levels[k] + 1] if levels[k] else "신규", 366, y + 26, 15, tier, "right")
+		if not levels[k] and pair_of(k) >= 0:
+			pen.text("궁합 " + AUGMENTS[pair_of(k)], 366, y + 26, 15, GOLD, "right")
+		else:
+			pen.text("Lv.%d → %d" % [levels[k], levels[k] + 1] if levels[k] else "신규", 366, y + 26, 15, tier, "right")
 		fit(AUG_LINES[k], 116, y + 54, 16, 252, "#eef5f0")
 		_stat_chips(_aug_stats(k), 116, y + 83, 252, tier)
 		pen.restore()
@@ -943,6 +1028,38 @@ func pick_ui() -> void:
 			button(34, y, 352, 106, _pick.bind(k, y), "card", i)
 	if stock > 1:
 		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 656, 15, CREAM)
+	if can_reroll() and t > .3:
+		pill(120, 684, 180, 50, "다시 뽑기  %d번" % rerolls, reroll, false)
+
+
+## The same three panels, holding the boss's chests.
+func _chest_ui(t: float) -> void:
+	pen.text("보스 처치", 210, 222, 17, GOLD)
+	pen.text("보물 상자 하나 열기", 210, 256, 30, WHITE)
+	var rows := [
+		["골드 주머니", "+%d G를 바로 받아요" % chest_gold(), GOLD],
+		["하트 상자", "하트 2칸 회복" if hp < cap else "최대 하트 +1칸, 1칸 회복", "#ff8079"],
+		["강화 상자", "강화를 하나 더 골라요" if pool_now().size() else "+%d G를 바로 받아요" % chest_gold(), ICE]]
+	for i in choices.size():
+		var row: Array = rows[i]
+		var y := 294.0 + i * 116
+		var u := clampf((t - i * .055) / .24, 0, 1)
+		var held := down(34, y, 352, 106)
+		pen.save()
+		pen.alpha = u
+		pen.translate(0, pow(1 - u, 3) * 26)
+		pen.box(34, y, 352, 106, 18, "#0d1f2399")
+		pen.box(34, y, 352, 106, 18, row[2] + ("66" if held else "3d"), row[2] + "b0", 1.5)
+		pen.save()
+		pen.translate(75, y + 60)
+		pen.scale(1.7, 1.7)
+		chest(0, 0)
+		pen.restore()
+		pen.text(row[0], 116, y + 36, 22, row[2], "left")
+		fit(row[1], 116, y + 70, 16, 252, "#eef5f0")
+		pen.restore()
+		if u > .7:
+			button(34, y, 352, 106, _pick.bind(choices[i], y), "card", i)
 
 
 ## Over the defeat, which already darkens the field.
@@ -969,7 +1086,7 @@ func revive_ui() -> void:
 
 func wave_banner() -> void:
 	var wave := room + 1
-	var major := wave % 5 == 0
+	var major := boss_wave(wave)
 	var danger := major or wave % 5 == 3
 	var t := 1 - rest / REST_TIME
 	var f := clampf(minf(t * 6, (1 - t) * 6), 0, 1)
@@ -978,10 +1095,25 @@ func wave_banner() -> void:
 	pen.rect(0, 92, W, H - 92, "#270e1cb8" if danger else "#0a1d19aa")
 	pen.translate(210, 397 + 26 * (1 - f) ** 2)
 	if danger:
-		unit(("boss_guard" if wave % 10 == 5 else "boss_mage") if major else "lancer" if wave % 10 == 3 else "crossbow", 0, -74, 129)
+		unit(("boss_guard" if guard_wave(wave) else "boss_mage") if major else "lancer" if wave % 10 == 3 else "crossbow", 0, -74, 129)
 	pen.text(("BOSS" if major else "MINI BOSS") if danger else FIELDS[index_for(wave)], 0, -12, 23, "#ffb277" if danger else ICE)
 	pen.text("WAVE %02d" % wave, 0, 35, 52, WHITE)
+	if danger:
+		var who := boss_intro(wave, major)
+		pen.text(who[0], 0, 82, 24, GOLD)
+		pen.text(who[1], 0, 111, 16, "#f3e6cf")
 	pen.restore()
+
+
+## The name and one hint for the boss or mini boss that opens this wave.
+static func boss_intro(wave: int, major := wave % 5 == 0) -> Array:
+	if major and guard_wave(wave):
+		return ["태엽 왕", "방패 뒤를 노려요. 화나면 내려찍어요"]
+	if major:
+		return ["장난감 상자", "폭탄을 던져요. 화나면 딱딱이를 토해요"]
+	if wave % 10 == 3:
+		return ["큰 " + KINDS[5][0], KIND_TIPS[5]]
+	return ["큰 " + KINDS[9][0], KIND_TIPS[9]]
 
 
 func first_guide() -> void:
