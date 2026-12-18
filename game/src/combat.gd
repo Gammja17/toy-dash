@@ -1286,7 +1286,8 @@ func revive() -> void:
 	bank -= revive_cost()
 	revived = true
 	online.log_event("revive", {"wave": room, "cost": revive_cost()})
-	hp = 3
+	# Never past the cap: 유리 몸 or greed can leave only 2.
+	hp = mini(3, cap)
 	hp_time = 2
 	inv = 2.5
 	shots = []

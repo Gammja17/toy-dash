@@ -207,6 +207,14 @@ static func merge(mine: Dictionary, theirs: Dictionary, theirs_newer: bool, firs
 			if v is float or v is int:
 				xp[k] = maxf(float(xp.get(k, 0)) if xp.get(k) is float or xp.get(k) is int else 0.0, float(v))
 		out.mastery = xp
+	# Workshop talents are only ever bought up, so each keeps the higher level; the coins spent on them are gone.
+	if other.get("talents") is Dictionary:
+		var lv: Dictionary = out.get("talents") if out.get("talents") is Dictionary else {}
+		for k in other.talents:
+			var v: Variant = other.talents[k]
+			if v is float or v is int:
+				lv[k] = maxf(float(lv.get(k, 0)) if lv.get(k) is float or lv.get(k) is int else 0.0, float(v))
+		out.talents = lv
 	if other.get("capsule") is Dictionary and out.get("capsule") is Dictionary:
 		var d: Variant = other.capsule.get("draws")
 		if d is float or d is int:

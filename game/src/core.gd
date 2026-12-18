@@ -814,7 +814,12 @@ func slots_at(lv: int, who: int) -> int:
 
 
 func slots() -> int:
-	return maxi(1, slots_at(levels[7], hero) - (1 if twisted("quick") else 0))
+	return slots_now(levels[7])
+
+
+## The dashes this run would have at 질풍 level lv: the 질풍 card shows these.
+func slots_now(lv: int) -> int:
+	return maxi(1, slots_at(lv, hero) - (1 if twisted("quick") else 0))
 
 
 func delay_at(lv: int, who: int) -> float:
@@ -822,7 +827,12 @@ func delay_at(lv: int, who: int) -> float:
 
 
 func delay() -> float:
-	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0) * (1 - TALENT_CHARGE * talent("charge")) * (TWIST_QUICK if twisted("quick") else TWIST_BANK_SLOW if twisted("bank") else 1.0)
+	return delay_now(levels[7])
+
+
+## The charge time this run would have at 질풍 level lv, with the day, the workshop and the twist.
+func delay_now(lv: int) -> float:
+	return delay_at(lv, hero) * (.5 if daily_rule() == "quick" else 1.0) * (1 - TALENT_CHARGE * talent("charge")) * (TWIST_QUICK if twisted("quick") else TWIST_BANK_SLOW if twisted("bank") else 1.0)
 
 
 ## A workshop talent's level, by id.

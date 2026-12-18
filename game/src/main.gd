@@ -619,14 +619,17 @@ func _blade_fan(col: String) -> void:
 func _hit_bar() -> void:
 	if hp <= 0 or hp_time <= 0 and hp > 1:
 		return
-	var x := clampf(p.x, 49, 371)
+	# Past 5 hearts (코끼리, workshop, boons, relics, chests) the bar grows to the right, and the cells narrow past 12.
+	var step := minf(10.0, 120.0 / maxf(1, cap))
+	var extra := maxf(0, cap * step - 50)
+	var x := clampf(p.x - extra / 2, 49, 371 - extra)
 	var y := p.y + (1 if p.y < 199 else -1) * (dash_radius() + 14)
 	pen.save()
 	pen.alpha = 1.0 if hp == 1 else minf(1, hp_time * 5)
-	pen.box(x - 35, y - 8, 70, 16, 7, "#07141ef5")
+	pen.box(x - 35, y - 8, 70 + extra, 16, 7, "#07141ef5")
 	pen.text("♥", x - 26, y, 11, "#ff6376")
 	for i in cap:
-		pen.box(x - 17 + i * 10, y - 3.5, 8, 7, 1.6, "#ff6376" if i < hp else "#483642")
+		pen.box(x - 17 + i * step, y - 3.5, step - 2, 7, 1.6, "#ff6376" if i < hp else "#483642")
 	pen.restore()
 
 

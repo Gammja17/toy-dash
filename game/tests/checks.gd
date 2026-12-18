@@ -690,6 +690,7 @@ func _ready() -> void:
 	_twists()
 	_polish()
 	_twist_result()
+	_qa()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -3259,3 +3260,105 @@ func _twist_result() -> void:
 	g.start({})
 	expect("a new run clears the list", g.twist_log.is_empty())
 	drop(g)
+
+
+## QA pass over tonight's merges: things that only break when two features meet.
+func _qa() -> void:
+	clear()
+	# Mastery Lv 5 gives the dump truck a fourth block; the pile drawing had spots for three, so the draw stopped
+	# part way with a script error and left the pen one save deep.
+	var g := _hero_at(7)
+	var most := 0
+	for xp in [0, 450, 2250]:
+		g.mastery[7] = xp
+		most = maxi(most, g.pile_blocks())
+	expect("every block of a mastered dump truck pile has a spot and a colour", g.PILE_SPOTS.size() >= most and g.PILE_INK.size() >= most)
+	g.mastery[7] = 2250
+	g.dash = Core.Dash.new()
+	g._land()
+	g.piles[-1].age = 1.0
+	var depth: int = g.pen._depth if "_depth" in g.pen else 0
+	g.draw_piles()
+	var after: int = g.pen._depth if "_depth" in g.pen else 0
+	expect("a pile of %d blocks draws whole" % g.piles[-1].n, g.piles[-1].n == most and after == depth)
+	drop(g)
+	# A revive gave 3 hearts even when 유리 몸 or greed had left a cap of 2.
+	g = _hero_at(0)
+	g.mode = "pick"
+	g.back = "play"
+	g.choices = [g.RELIC + g.RELIC_GLASS]
+	g.take(g.RELIC + g.RELIC_GLASS)
+	g.levels[18] = 1
+	g.cap = maxi(2, g.cap - 1)
+	g.hp = 0
+	g.mode = "revive"
+	g.bank = 999
+	g.revive()
+	expect("a revive with a cap of 2 fills it and goes no further", g.cap == 2 and g.hp == 2 and g.mode == "play")
+	drop(g)
+	g = _hero_at(5)
+	g.hp = 0
+	g.mode = "revive"
+	g.bank = 999
+	g.revive()
+	expect("a revive still gives 3 hearts with room for them", g.hp == 3)
+	drop(g)
+	# The floors that keep a hero playable: at least one dash and two hearts, whatever is stacked.
+	var worst_slots := 99
+	var worst_cap := 99
+	for who in 8:
+		for daily in ["", "glass"]:
+			g = fresh()
+			g.hero = who
+			var kit := {}
+			if daily:
+				var d: Dictionary = g.daily_of(test_day())
+				d.rule = daily
+				d.start = 6
+				kit = {"daily": d}
+			g.start(kit)
+			g.first = false
+			for k in 2:
+				g.mode = "pick"
+				g.back = "play"
+				g.stock = 1
+				g.choices = [18]
+				g.take(18)
+			for i in [g.RELIC_BEAT, g.RELIC_GLASS, g.RELIC_HEART]:
+				g.mode = "pick"
+				g.back = "play"
+				g.choices = [g.RELIC + i]
+				g.take(g.RELIC + i)
+			g.twist = _twist_id(g, "quick")
+			g.twist_ch = (g.room - 1) / g.CHAPTER_WAVES + 1
+			g.fresh()
+			worst_slots = mini(worst_slots, g.slots())
+			worst_cap = mini(worst_cap, g.cap)
+			if g.hp < 1 or g.hp > g.cap or g.charges > g.slots():
+				worst_cap = -1
+			drop(g)
+	expect("박자 돌진 with 짧은 충전 still leaves a dash on every hero", worst_slots >= 1)
+	expect("유리 몸, greed and a 3 heart day still leave 2 hearts", worst_cap >= 2)
+	# The 질풍 card showed the plain dash count and charge time, without the workshop, the day or the twist.
+	g = _hero_at(1)
+	g.talents[1] = 5
+	g.twist = _twist_id(g, "quick")
+	g.twist_ch = 1
+	g.fresh()
+	# At 질풍 0 the next level adds a dash, at 1 it shortens the charge.
+	var dash_row: Array = g._aug_stats(7).filter(func(r: Array) -> bool: return r[0] == "돌진")
+	var now_slots: int = g.slots()
+	g.levels[7] = 1
+	expect("the 질풍 card counts the dashes the run has, 짧은 충전 included", dash_row.size() == 1 and dash_row[0][1] == "%d회" % now_slots and dash_row[0][2] == "%d회" % g.slots())
+	var wait_row: Array = g._aug_stats(7).filter(func(r: Array) -> bool: return r[0] == "한 칸 충전")
+	var now_wait: float = g.delay()
+	g.levels[7] = 2
+	expect("and the charge time with the workshop and the twist", wait_row.size() == 1 and wait_row[0][1] == "%.2f초" % now_wait and wait_row[0][2] == "%.2f초" % g.delay())
+	drop(g)
+	# A cloud merge kept the newer side whole, so workshop levels bought on the other side were lost.
+	var online: Script = load("res://src/online.gd")
+	var merged: Dictionary = online.merge({"bank": 10, "talents": {"heart": 2, "xp": 1, "coin": "x"}}, {"bank": 40, "talents": {"heart": 0, "xp": 3, "reach": 1}}, true, true)
+	expect("a cloud merge keeps each workshop talent at its higher level", merged.talents.heart == 2 and merged.talents.xp == 3 and merged.talents.reach == 1 and merged.bank == 40)
+	merged = online.merge({"talents": {"charge": 4}}, {"bank": 5}, true, false)
+	expect("and a side without talents keeps the other side's", merged.talents.charge == 4)
+	clear()

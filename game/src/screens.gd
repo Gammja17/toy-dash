@@ -1175,7 +1175,7 @@ func shop_ui() -> void:
 		pen.text("돌진 %d회" % BASE_SLOTS[i], x + 88, y + 47, 13, "#b0d4c4", "left")
 		if hero_best[i]:
 			pen.text("W%d" % hero_best[i], x + 178, y + 47, 13, GOLD, "right")
-		pen.text("충전 %s초" % num(delay_at(0, i)), x + 88, y + 64, 13, "#b0d4c4", "left")
+		pen.text("충전 %s초" % num(BASE_COOLDOWN[i]), x + 88, y + 64, 13, "#b0d4c4", "left")
 		if not have and Capsule.HEROES.has(i):
 			var g := Capsule.grade_of_hero(i)
 			pen.text("%s 캡슐" % Capsule.GRADES[g], x + 88, y + 86, 16, Capsule.GRADE_INK[g], "left")
@@ -2560,7 +2560,7 @@ func _aug_stats(k: int) -> Array:
 		2: return [["공격 폭", str(26 + 8 * l), str(34 + 8 * l)]]
 		3: return [["유도탄", "%d발" % l if l else "", "%d발" % (l + 1)], ["돌진당 최대", "%d발" % (2 * l) if l else "", "%d발" % (2 * l + 2)]]
 		5: return [["피해", "+%d" % l, "+%d" % (l + 1)], ["거리", pct.call(1 - .1 * l), pct.call(.9 - .1 * l)]]
-		7: return [["돌진", "%d회" % slots_at(l, hero), "%d회" % slots_at(l + 1, hero)], ["한 칸 충전", "%.2f초" % delay_at(l, hero), "%.2f초" % delay_at(l + 1, hero)]].filter(func(s: Array) -> bool: return s[1] != s[2])
+		7: return [["돌진", "%d회" % slots_now(l), "%d회" % slots_now(l + 1)], ["한 칸 충전", "%.2f초" % delay_now(l), "%.2f초" % delay_now(l + 1)]].filter(func(s: Array) -> bool: return s[1] != s[2])
 		8: return [["분신 피해", "", "1"]]
 		9: return [["반사탄 피해", str(1 + l) if l else "", str(2 + l)]]
 		10: return [["무적", "%.2f초" % (.2 + .15 * l) if l else "", "%.2f초" % (.35 + .15 * l)]]
