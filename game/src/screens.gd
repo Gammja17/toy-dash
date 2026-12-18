@@ -2659,7 +2659,7 @@ func wave_banner() -> void:
 	pen.rect(0, 92, W, H - 92, "#270e1cb8" if danger else "#0a1d19aa")
 	pen.translate(210, 397 + 26 * (1 - f) ** 2)
 	if danger:
-		unit(("boss_guard" if guard_wave(wave) else "boss_mage") if major else "lancer" if wave % 10 == 3 else "king_card", 0, -74, 129)
+		unit(BOSS_UNIT[boss_kind(wave)] if major else "lancer" if wave % 10 == 3 else "king_card", 0, -74, 129)
 	pen.text(("BOSS" if major else "MINI BOSS") if danger else FIELDS[index_for(wave)], 0, -12, 23, "#ffb277" if danger else ICE)
 	pen.text("WAVE %02d" % wave, 0, 35, 52, WHITE)
 	if danger:
@@ -2669,10 +2669,19 @@ func wave_banner() -> void:
 	pen.restore()
 
 
+## The picture of each boss on its wave banner. The train uses the small sheet like its mini boss wave: the big one stands too low here.
+const BOSS_UNIT := {"king": "boss_guard", "box": "boss_mage", "card": "king_card", "train": "lancer"}
+
+
 ## The name and one hint for the boss or mini boss that opens this wave.
-static func boss_intro(wave: int, major := wave % 5 == 0) -> Array:
-	if major and guard_wave(wave):
-		return ["태엽 왕", "큰 기차와 함께 와요. 돌진이 땅을 울려요" if wave >= 25 else "호위와 함께 와요. 방패째 돌진해요" if wave >= 15 else "방패 뒤를 노려요. 화나면 내려찍어요"]
+func boss_intro(wave: int, major := wave % 5 == 0) -> Array:
+	var kind := boss_kind(wave) if major else ""
+	if kind == "card":
+		return [CARD_KING, "호위와 함께 와요. 화나면 병정을 불러요" if wave >= 15 else "카드 부채를 피해요. 화나면 병정을 불러요"]
+	if kind == "train":
+		return ["큰 " + KINDS[5][0], "호위와 함께 와요. 선로를 깔아요" if wave >= 15 else "줄을 긋고 달려와요. 벽에 박으면 빈틈"]
+	if kind == "king":
+		return ["태엽 왕", "큰 기차와 함께 와요. 돌진이 땅을 울려요" if wave >= 25 else "호위와 함께 와요. 방패째 돌진해요" if wave >= 15 else "방패 뒤를 노려요. 내려찍은 뒤가 빈틈"]
 	if major:
 		return ["장난감 상자", "카드 킹과 함께 와요" if wave >= 20 else "폭탄을 던지고 딱딱이를 뱉어요"]
 	var with := partner(wave)

@@ -1135,8 +1135,8 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		_dizzy(e)
 	cast_glint(e)
 	_threat(e, hit)
-	if e.full > 1 and (e.type != 4 or drag):
-		var w := 102.0 if e.type == 4 else 68.0 if e.mini else 44.0
+	if e.full > 1 and (not leads(e) or drag):
+		var w := 102.0 if leads(e) else 68.0 if e.mini else 44.0
 		# A tall boss carries its bar over its crown.
 		var top := e.y - e.r * (2.75 if TALL.has(MOBS.get(foe_sprite(e), "")) else 1.6 if MOBS.has(foe_sprite(e)) else 1.0) - 18
 		var bar_x := clampf(e.x - w / 2, 16, W - w - 16)
@@ -1583,7 +1583,7 @@ func _hud(route: Array[Seg]) -> void:
 	pen.text("MAX" if full else "XP  %s / %d" % [num(xp * 4), need() * 4], 401, 72, 14, WHITE, "right")
 	var chief: Foe = null
 	for e in foes:
-		if e.type == 4:
+		if leads(e):
 			chief = e
 			break
 	if chief and not drag:

@@ -256,6 +256,8 @@ class Foe extends Pt:
 	var legs := 0
 	var heading := 0.0
 	var lay: Track
+	## A card king or big train that leads a boss wave: boss life, and the wave ends when it falls.
+	var lord := false
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
@@ -332,6 +334,7 @@ class Portal extends Pt:
 	## Spat out or split off: never crowned by chance. A crown of this rank when 0 or more.
 	var plain := false
 	var crown := -1
+	var lord := false
 
 
 ## A round pillar, or a square one when hw and hh are set. Doors use it too.
@@ -632,6 +635,9 @@ var stock := 0
 var back := "play"
 var first := true
 var boss := false
+## The boss order of this run, drawn at its start (combat.gd start). Below zero, before any run, the king and
+## the toy box take turns as they always did.
+var boss_deal := -1
 ## When this wave began on the field clock, and how long the last boss wave took.
 var wave_from := 0.0
 var boss_took := 0.0
@@ -812,9 +818,45 @@ func boss_wave(n: int) -> bool:
 	return n % 5 == 0 or daily_rule() == "boss"
 
 
-## Which boss: the wind-up king on waves 5, 15, 25, and in a boss rush on odd waves.
-static func guard_wave(n: int) -> bool:
-	return n % 10 == 5 if n % 5 == 0 else n % 2 == 1
+## Whether the wind-up king leads boss wave n.
+func guard_wave(n: int) -> bool:
+	return boss_kind(n) == "king"
+
+
+## Which boss leads boss wave n: king, box, card (the card king) or train (the big train).
+## Each round of four boss waves brings all four, in an order drawn from the run's deal. The card king only takes
+## the 1st and 3rd boss wave of a round (5, 15) and the train the 2nd and 4th (10, 20), so neither comes straight
+## after its own mini boss wave (train 3, 13; card king 8, 18). A round never opens with the boss that closed the last.
+## Without a deal the king leads waves 5, 15, 25 and the toy box 10, 20, 30; in a boss rush odd and even waves.
+func boss_kind(n: int) -> String:
+	if boss_deal < 0:
+		return "king" if (n % 10 == 5 if n % 5 == 0 else n % 2 == 1) else "box"
+	@warning_ignore("integer_division")
+	var slot := n - 1 if daily_rule() == "boss" else maxi(0, n / 5 - 1)
+	var order := []
+	@warning_ignore("integer_division")
+	for r in slot / 4 + 1:
+		var h := (boss_deal + r * 0x9E3779B1) & 0xFFFFFFFF
+		h = ((h ^ (h >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+		h = ((h ^ (h >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+		h ^= h >> 16
+		var next := ["", "", "", ""]
+		next[2 * (h & 1)] = "card"
+		next[1 + 2 * (h >> 1 & 1)] = "train"
+		var left := ["king", "box"] if h >> 2 & 1 else ["box", "king"]
+		for i in 4:
+			if not next[i]:
+				next[i] = left.pop_back()
+		if order.size() and next[0] == order[3]:
+			next[0] = next[2]
+			next[2] = order[3]
+		order = next
+	return order[slot % 4]
+
+
+## The one a boss wave waits for: the king, the toy box, or a card king or big train that leads it.
+static func leads(e: Foe) -> bool:
+	return e.type == 4 or e.lord
 
 
 func hero_size() -> float:

@@ -6,6 +6,9 @@ const SLAM_R := 72.0
 const SLAM_TIME := 1.15
 const SLAM_DAZE := 1.35
 const SLAM_EVERY := 4.6
+## Before his rage the king slams too, less often. The first slam comes this long after he arrives.
+const SLAM_CALM := 7.5
+const SLAM_FIRST := 5.0
 const GUARD_SPEED := 2.4
 const NONE := -99.0
 
@@ -104,6 +107,8 @@ func start(kit := {}) -> void:
 		run_kit.mult = 1.5 if today.rule == "glass" else 1.3 if today.rule == "crowd" else 1.0
 		run_kit.dash = today.rule == "dash"
 		run_kit.gold = false
+	# The boss order: a daily run shares the day's, any other run draws its own.
+	boss_deal = int(today.day) & 0xFFFF if today.size() else int(rnd.call() * 65536)
 	# Greed held from the start costs its hearts too.
 	cap = maxi(2, cap - greed())
 	hp = cap
@@ -215,7 +220,7 @@ func next_wave() -> void:
 		summon()
 	elif boss:
 		sample("creature_roar_01", .17)
-		summon(4)
+		_lord()
 		if room >= 10:
 			summon(3)
 		summon(1)
@@ -261,8 +266,19 @@ func _portal(type: int, x: float, y: float, t: float, mini := false) -> void:
 	portals.append(o)
 
 
+## The boss of this wave walks in: the king or the toy box, or the card king or the big train at boss strength.
+func _lord() -> void:
+	var kind := boss_kind(room)
+	if kind == "king" or kind == "box":
+		summon(4)
+		return
+	summon(9 if kind == "card" else 5, true)
+	portals[-1].lord = true
+
+
 ## Later boss cycles bring company. The king from wave 15 walks in with two crowned teeth, and from wave 25
 ## with the big train and one crown. The toy box from wave 20 brings the card king, and from wave 30 two crowns too.
+## A card king or big train boss from wave 15 brings two crowns, and from wave 25 the other big one.
 func _escort() -> void:
 	if room < 15:
 		return
@@ -272,6 +288,12 @@ func _escort() -> void:
 		else:
 			summon(1, false, 1)
 		summon(1, false, 0)
+	elif boss_kind(room) != "box":
+		# The card king and the big train bring two crowned teeth, and from wave 25 the other one of them.
+		summon(1, false, 1)
+		summon(1, false, 0)
+		if room >= 25:
+			summon(5 if boss_kind(room) == "card" else 9, true)
 	elif room >= 20:
 		summon(9, true)
 		if room >= 30:
@@ -351,6 +373,8 @@ func enemy(type: int, x: float, y: float, t: float, mini := false, plain := fals
 	e.r = body_r(type, mini)
 	e.cd = KINDS[type][2] * fury() if KINDS.has(type) else [0, 2, 2.4, 3, 1.7][type] * maxf(.56, 1 - room * .018 + maxi(0, 5 - room) * .105)
 	e.angle = atan2(p.y - e.y, p.x - e.x)
+	if e.guard:
+		e.slam_wait = SLAM_FIRST
 	foes.append(e)
 	e.side = 1 if (foes.size() + room) % 2 else -1
 	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini and not plain:
@@ -386,6 +410,13 @@ func _crown_up(e: Foe, rank: int) -> void:
 		note(ELITE_TIPS[rank][0], CROWN_INK[rank], ELITE_TIPS[rank][1], 2.2)
 
 
+## A card king or big train that leads a boss wave has boss life.
+func _make_lord(e: Foe) -> void:
+	e.lord = true
+	e.h = boss_life()
+	e.full = e.h
+
+
 func spawns(dt: float) -> void:
 	run_time += dt
 	spawn_timer -= dt
@@ -393,7 +424,7 @@ func spawns(dt: float) -> void:
 	if not boss and count == 1 and portals.is_empty() and spawn_left:
 		spawn_timer = minf(spawn_timer, .22)
 	if boss:
-		if spawn_timer <= 0 and count < 5 and foes.any(func(f: Foe) -> bool: return f.type == 4):
+		if spawn_timer <= 0 and count < 5 and foes.any(func(f: Foe) -> bool: return leads(f)):
 			summon(1)
 			spawn_timer = 3.2
 	elif spawn_left and count < crowd_cap() and (spawn_timer <= 0 or not count):
@@ -411,6 +442,8 @@ func spawns(dt: float) -> void:
 		enemy(f.type, f.x, f.y, 1.3 + rnd.call() * .8 + maxi(0, 5 - room) * .16, f.mini, f.plain or f.crown >= 0)
 		if f.crown >= 0:
 			_crown_up(foes[had], f.crown)
+		if f.lord:
+			_make_lord(foes[had])
 		for e: Foe in foes.slice(had):
 			e.enter = .22
 			sprite_effect(e.x, e.y + e.r * .6, 0, e.r * 4)
@@ -650,10 +683,10 @@ func _item(e: Pt, value: int, at: Pt) -> void:
 
 func drop(e: Foe) -> void:
 	var roll: float = rnd.call()
-	var value := 2 if e.type == 4 else 1 if e.mini else 0 if roll < .03 else -1
+	var value := 2 if leads(e) else 1 if e.mini else 0 if roll < .03 else -1
 	if value >= 0:
 		_item(e, value, keep(Pt.new(e.x + (-26 if e.x > 210 else 26), e.y), ITEM_PAD))
-	var total := 6 if e.type == 4 else 2 if e.type == 3 else 1
+	var total := 6 if leads(e) else 2 if e.type == 3 else 1
 	var count := mini(12, total * 4)
 	var angle: float = rnd.call() * TAU
 	for i in count:
@@ -1225,7 +1258,7 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		_enrage(e)
 	elif e.type == 4 and not e.guard and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
 		_enrage_box(e)
-	elif e.mini and (e.type == 5 or e.type == 9) and room >= 8 and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
+	elif e.mini and (e.type == 5 or e.type == 9) and (room >= 8 or e.lord) and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
 		_enrage_big(e)
 	var far := span(e, source)
 	if not far:
@@ -1275,25 +1308,25 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		corpses.append(body)
 	if big:
 		for i in 3:
-			act("blast", e.x + (i - 1) * e.r * .8, e.y + (-12 if i % 2 else 10), {"r": 64.0 if e.type == 4 else 46.0, "delay": .1 + i * .11})
+			act("blast", e.x + (i - 1) * e.r * .8, e.y + (-12 if i % 2 else 10), {"r": 64.0 if leads(e) else 46.0, "delay": .1 + i * .11})
 	# The camera leans in on the last enemy of a wave.
-	var last := e.type == 4 or not boss and not spawn_left and portals.is_empty() and not foes.any(func(o: Foe) -> bool: return o != e and o.h > 0)
+	var last := leads(e) or not boss and not spawn_left and portals.is_empty() and not foes.any(func(o: Foe) -> bool: return o != e and o.h > 0)
 	if last and not first:
-		finale = {"x": e.x, "y": e.y, "t": 0.0, "n": .17 if e.type == 4 else .12}
+		finale = {"x": e.x, "y": e.y, "t": 0.0, "n": .17 if leads(e) else .12}
 		finish_sound()
 	chain(e)
 	drop(e)
 	kills += 1
 	life_kills += 1
 	mission("kills", 1)
-	if e.type == 4:
+	if leads(e):
 		life_bosses += 1
 		mission("bosses", 1)
 		boss_cleared()
 		buzz(180)
 	feats_check()
 	add_score(100 * room)
-	pay(10 if e.type == 4 else 2 if e.type == 3 else 1)
+	pay(10 if leads(e) else 2 if e.type == 3 else 1)
 	if e.elite:
 		life_elites += 1
 		run_elites += 1
@@ -1530,13 +1563,24 @@ func _enrage(e: Foe) -> void:
 			summon(1)
 
 
-## The card king adds a whirl of twelve cards to its turns. The big train puffs a ring of steam each time it stops.
+## The card king adds a whirl of twelve cards to its turns, and leading a boss wave it calls two card soldiers.
+## The big train puffs a ring of steam each time it stops.
 func _enrage_big(e: Foe) -> void:
 	e.rage = true
 	rage_at = ui_time
 	note(("카드 킹이" if e.type == 9 else "큰 꼬마 기차가") + " 화났다!", RED)
 	sample("creature_roar_01", .16, 1.1)
 	shake = maxf(shake, 8)
+	# A card king that leads a boss wave calls two card soldiers to its side.
+	if e.lord and e.type == 9:
+		var crowd := portals.size() + foes.filter(func(o: Foe) -> bool: return o.h > 0).size()
+		for side in [-1, 1]:
+			if crowd < 8:
+				crowd += 1
+				var q := Pt.new(e.x + side * 62, e.y + 44)
+				keep(q, body_r(2, false))
+				_portal(2, q.x, q.y, .5)
+				portals[-1].plain = true
 
 
 ## A green crown falls apart into two plain ones of its kind.
@@ -1613,7 +1657,7 @@ func _step_slam(e: Foe, dt: float, moving: bool) -> void:
 		return
 	e.slam = Timed.new(p.x, p.y)
 	e.slam.t = SLAM_TIME
-	e.slam_wait = SLAM_EVERY
+	e.slam_wait = SLAM_EVERY if e.rage else SLAM_CALM
 	# The volley waits until the dizzy spell is over.
 	e.t = maxf(e.t, SLAM_TIME + .35)
 	cast_sound(e)
@@ -1631,9 +1675,13 @@ func boss_next(e: Foe) -> Array:
 	if e.guard:
 		if e.rush:
 			return ["돌진", 0.0]
-		if e.rage and e.slam_wait < e.t:
-			return ["내려찍기", clampf(e.slam_wait / SLAM_EVERY, 0, 1)]
+		if e.slam_wait < e.t:
+			return ["내려찍기", clampf(e.slam_wait / (SLAM_EVERY if e.rage else SLAM_CALM), 0, 1)]
 		return ["돌진" if e.plan == "charge" else "탄환", clampf(e.t / maxf(e.cd, .9), 0, 1)]
+	if e.type == 9:
+		return [{"fan": "카드 부채", "row": "카드 줄", "whirl": "회오리"}.get(e.plan, "탄환") if not e.rounds else "탄환", clampf(e.t / maxf(e.cd, .9), 0, 1)]
+	if e.type == 5:
+		return ["돌진" if e.rush or e.plan != "loop" else "선로", 0.0 if e.rush else clampf(e.t / maxf(e.cd, .9), 0, 1)]
 	if e.plan == "spit":
 		return ["뱉기", clampf(e.t / 2.25, 0, 1)]
 	if e.plan == "ring":
@@ -1947,7 +1995,7 @@ func _train_rest(e: Foe) -> void:
 		return
 	e.second = false
 	e.turns += 1
-	e.plan = TRAIN_PLANS[e.turns % TRAIN_PLANS.size()] if room >= 10 else "rush"
+	e.plan = TRAIN_PLANS[e.turns % TRAIN_PLANS.size()] if room >= 10 or e.lord else "rush"
 	e.legs = LOOP_LEGS + (1 if e.rage else 0)
 	if e.rage:
 		var q := Timed.new(e.x, e.y)
@@ -2433,7 +2481,7 @@ func update(dt: float) -> void:
 	if mode == "play" and not dash:
 		var over := foes.is_empty() and portals.is_empty() and not spawn_left
 		if boss:
-			over = not foes.any(func(e: Foe) -> bool: return e.type == 4) and not portals.any(func(o: Portal) -> bool: return o.type == 4)
+			over = not foes.any(func(e: Foe) -> bool: return leads(e)) and not portals.any(func(o: Portal) -> bool: return o.type == 4 or o.lord)
 		if over:
 			foes = []
 			drag = null
@@ -2641,7 +2689,7 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 	if e.gold:
 		_step_gold(e, dt, moving)
 		return
-	if e.rage and e.guard:
+	if e.guard:
 		_step_slam(e, dt, moving)
 		if e.dazed > 0:
 			e.dazed -= dt

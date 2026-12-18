@@ -104,6 +104,7 @@ func _ready() -> void:
 		drop(g)
 	g = fresh()
 	g.start({})
+	g.boss_deal = -1
 	g.first = false
 	g.room = 4
 	g.next_wave()
@@ -396,6 +397,7 @@ func _ready() -> void:
 	g = fresh()
 	g.start({})
 	g.first = false
+	g.boss_deal = -1
 	g.room = 9
 	g.next_wave()
 	g.foes.clear()
@@ -486,6 +488,7 @@ func _ready() -> void:
 	g.life_kills = 50
 	expect("or to rewards waiting", g.feat_line() == "받을 업적 보상 1개")
 	g.life_kills = 0
+	g.boss_deal = -1
 	expect("boss banners name the boss", g.boss_intro(5)[0] == "태엽 왕" and g.boss_intro(10)[0] == "장난감 상자" and g.boss_intro(13)[0] == "큰 꼬마 기차" and g.boss_intro(8)[1] != "")
 	g.hero = 5
 	g.start({})
@@ -533,6 +536,7 @@ func _ready() -> void:
 	g = fresh()
 	g.start({})
 	g.first = false
+	g.boss_deal = -1
 	g.room = 9
 	g.next_wave()
 	for i in 80:
@@ -572,6 +576,7 @@ func _ready() -> void:
 	expect("the trick rule triples the trick bonus", g.score - had == 450)
 	g.dash = null
 	g.run_kit = {"daily": {"rule": "boss"}, "mult": 1.0}
+	g.boss_deal = -1
 	expect("the boss rush puts a boss in every wave", g.boss_wave(7) and g.boss_wave(8) and g.guard_wave(7) and not g.guard_wave(8) and g.boss_intro(8, true)[0] == "장난감 상자")
 	g.run_kit = {}
 	expect("and only in the boss rush", not g.boss_wave(7) and g.boss_wave(10) and g.boss_intro(8)[0] == g.CARD_KING)
@@ -677,6 +682,7 @@ func _ready() -> void:
 	_heroes()
 	_builds()
 	_chapters()
+	_bosses()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -743,10 +749,11 @@ func _workshop() -> void:
 	clear()
 
 
-## A game in the middle of a run on this wave, with no enemies on the field.
+## A game in the middle of a run on this wave, with no enemies on the field. Bosses keep the old order (no deal).
 func _at(room: int) -> Node2D:
 	var g := fresh()
 	g.start({})
+	g.boss_deal = -1
 	g.first = false
 	g.room = room
 	g.boss = false
@@ -2008,4 +2015,185 @@ func _chapters() -> void:
 		clear()
 	expect("the run reached chapter goals", lit[0] > 0 and lit[1] == 0)
 	expect("a run that lights stars fights exactly the same", logs[0] == logs[1])
+
+
+## A deal whose boss wave n is led by kind.
+func _deal_for(g: Node2D, n: int, kind: String) -> int:
+	for d in 400:
+		g.boss_deal = d
+		if g.boss_kind(n) == kind:
+			return d
+	return -1
+
+
+## A boss wave n led by kind, with its boss on the field.
+func _boss_at(n: int, kind: String) -> Node2D:
+	var g := _at(n - 1)
+	g.boss_deal = _deal_for(g, n, kind)
+	g.next_wave()
+	g.hp = 99
+	for i in 70:
+		g.frame(.016)
+		if g.foes.any(func(o: Core.Foe) -> bool: return g.leads(o)):
+			break
+	return g
+
+
+func _lord_of(g: Node2D) -> Core.Foe:
+	for e: Core.Foe in g.foes:
+		if g.leads(e):
+			return e
+	return null
+
+
+## Boss waves: the order each run draws, and each boss's own moves with their floor warnings.
+func _bosses() -> void:
+	clear()
+	var g := fresh()
+	g.start({})
+	var deal: int = g.boss_deal
+	drop(g)
+	g = fresh()
+	g.start({})
+	expect("the same seed draws the same boss order", g.boss_deal == deal and deal >= 0)
+	var rounds_ok := true
+	var firsts := {}
+	var seams_ok := true
+	for d in 300:
+		g.boss_deal = d
+		var order := []
+		for w in range(5, 205, 5):
+			order.append(g.boss_kind(w))
+		firsts[order[0]] = true
+		for r in 10:
+			var four: Array = order.slice(r * 4, r * 4 + 4)
+			rounds_ok = rounds_ok and four.has("king") and four.has("box") and four.has("card") and four.has("train")
+			rounds_ok = rounds_ok and four.find("card") % 2 == 0 and four.find("train") % 2 == 1
+		for i in order.size() - 1:
+			seams_ok = seams_ok and order[i] != order[i + 1]
+		for w in range(5, 205, 5):
+			rounds_ok = rounds_ok and g.guard_wave(w) == (g.boss_kind(w) == "king")
+	expect("each round of four boss waves brings all four bosses, the card king and the train in their own slots", rounds_ok)
+	expect("the same boss never leads two boss waves in a row", seams_ok)
+	expect("wave 5 can open with the king, the toy box or the card king", firsts.size() == 3 and not firsts.has("train"))
+	g.boss_deal = -1
+	expect("without a deal the old order stays", g.boss_kind(5) == "king" and g.boss_kind(10) == "box" and g.boss_kind(15) == "king")
+	g.run_kit = {"daily": {"rule": "boss"}, "mult": 1.0}
+	g.boss_deal = 9
+	var rush := []
+	for w in range(1, 9):
+		rush.append(g.boss_kind(w))
+	expect("the boss rush deals its bosses wave after wave", rush.slice(0, 4).has("card") and rush.slice(0, 4).has("king") and rush.slice(4).has("train") and rush.slice(4).has("box"))
+	g.run_kit = {}
+	g.boss_deal = _deal_for(g, 10, "train")
+	expect("the banner shows the boss of the deal", g.boss_intro(10)[0] == "큰 꼬마 기차" and g.big_sheets(10) == ["train_giant"])
+	drop(g)
+
+	# The king slams before his rage too, and stands dizzy after.
+	g = _at(5)
+	var king := _foe(g, 210, 250, 40, 4)
+	expect("the king's first slam waits a while", king.guard and king.slam_wait == g.SLAM_FIRST and g.boss_next(king)[0] != "빈틈!")
+	king.slam_wait = .02
+	king.t = 3
+	g.p = Core.Pt.new(260, 520)
+	_run(g, king, 3)
+	var slam_mark: bool = king.slam != null and absf(king.slam.x - 260) < 1 and king.slam.t > 1
+	var hp0: int = g.hp
+	_run(g, king, 80)
+	expect("a calm king marks a slam ring on the player, then slams it", slam_mark and not king.rage and g.hp == hp0 - 1 and king.slam == null)
+	expect("and stands dizzy with his shield down", king.dazed > 0 and not g.shield(king) and g.boss_next(king)[0] == "빈틈!" and king.slam_wait > g.SLAM_EVERY)
+	drop(g)
+
+	# The toy box: a bomb marks a circle first.
+	g = _at(10)
+	var box := _foe(g, 210, 250, 40, 4)
+	box.plan = "bomb"
+	box.bomb = true
+	box.t = .9
+	g.p = Core.Pt.new(210, 520)
+	_run(g, box, 1)
+	var bomb_mark: bool = box.aim != null and Core.span(box.aim, g.p) < 1 and g.boss_next(box)[0] == "폭탄"
+	hp0 = g.hp
+	_run(g, box, 60)
+	expect("the toy box marks its bomb, then it goes off there", bomb_mark and g.hp == hp0 - 1)
+	drop(g)
+
+	# The card king leads a boss wave.
+	g = _boss_at(5, "card")
+	var card := _lord_of(g)
+	expect("a card king leads a wave 5 boss", card != null and card.type == 9 and card.lord and card.mini and card.full == g.boss_life())
+	expect("the boss banner and big sheet are the card king's", g.boss_intro(5)[0] == g.CARD_KING and g.big_sheets(5) == ["card_king"])
+	card.x = 210
+	card.y = 250
+	card.plan = "fan"
+	card.rounds = 0
+	card.aim = null
+	card.t = .9
+	g.p = Core.Pt.new(210, 500)
+	g.shots.clear()
+	_run(g, card, 1)
+	var fan_mark: bool = card.aim != null and g.boss_next(card)[0] == "카드 부채"
+	_run(g, card, 60)
+	expect("its card fan is marked, then throws seven cards", fan_mark and g.shots.size() == 7)
+	var had: int = g.portals.size()
+	g.harm(card, card.h - card.full / 2, Core.Pt.new(card.x, card.y + 60), true)
+	expect("at half life it rages and calls two card soldiers", card.rage and g.portals.size() == had + 2 and g.portals.slice(had).all(func(o: Core.Portal) -> bool: return o.type == 2))
+	card.plan = "row"
+	card.aim = null
+	card.rounds = 0
+	card.t = .9
+	g.traps.clear()
+	_run(g, card, 1)
+	expect("angry, its card rows cross on the player", g.traps.size() == 2 and g.traps.all(func(o: Core.Trap) -> bool: return o.kind == "lane"))
+	g.shots.clear()
+	g.traps.clear()
+	g.harm(card, card.h, Core.Pt.new(card.x, card.y + 60), true)
+	for i in 10:
+		g.frame(.016)
+	expect("the wave ends when the card king falls", g.mode != "play" and g.life_bosses >= 1)
+	drop(g)
+
+	# The big train leads a boss wave.
+	g = _boss_at(10, "train")
+	var train := _lord_of(g)
+	expect("a big train leads a wave 10 boss", train != null and train.type == 5 and train.lord and train.full == g.boss_life())
+	train.x = 100
+	train.y = 300
+	train.t = .9
+	train.aim = null
+	train.rush = null
+	train.dazed = 0
+	g.p = Core.Pt.new(320, 300)
+	_run(g, train, 1)
+	var lane_mark: bool = train.aim != null and train.aim.left > 150 and train.aim.dx > .9 and g.boss_next(train)[0] == "돌진"
+	hp0 = g.hp
+	var ran := false
+	var dazed := false
+	for i in 300:
+		_run(g, train, 1)
+		ran = ran or train.rush != null
+		if train.dazed > 0:
+			dazed = true
+			break
+	expect("its charge lane is marked, then it runs it and hurts on it", lane_mark and ran and g.hp < hp0)
+	expect("it runs twice, then stands dazed", dazed and g.boss_next(train)[0] == "빈틈!" and train.plan == "loop")
+	train.dazed = 0
+	train.t = .9
+	var laid := false
+	for i in 120:
+		_run(g, train, 1)
+		laid = laid or g.tracks.size() > 0
+	expect("then it lays track on a loop run", laid)
+	g.harm(train, train.h - train.full / 2, Core.Pt.new(train.x, train.y + 60), true)
+	expect("at half life the train rages", train.rage)
+	drop(g)
+
+	# Later boss waves of the card king and the train bring company.
+	g = _at(24)
+	g.boss_deal = _deal_for(g, 25, "card")
+	g.next_wave()
+	var crowns: int = g.portals.filter(func(o: Core.Portal) -> bool: return o.crown >= 0).size()
+	var bigs: Array = g.portals.filter(func(o: Core.Portal) -> bool: return o.mini).map(func(o: Core.Portal) -> int: return o.type)
+	expect("the wave 25 card king brings two crowns and a big train", g.boss and crowns == 2 and bigs.has(9) and bigs.has(5) and g.big_sheets(25) == ["card_king", "train_giant"])
+	drop(g)
 	clear()

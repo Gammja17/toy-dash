@@ -214,7 +214,14 @@ func drop_king() -> void:
 ## The large sheets wave n shows: its boss, or its mini bosses and their partner (see summon).
 func big_sheets(n: int) -> Array:
 	if boss_wave(n):
-		return ["king_giant", "king_giant_shield"] if guard_wave(n) else ["box_giant"]
+		var kind := boss_kind(n)
+		var out: Array = ["king_giant", "king_giant_shield"] if kind == "king" else ["box_giant"] if kind == "box" else ["card_king"] if kind == "card" else ["train_giant"]
+		# The big one that walks in beside it (combat.gd _escort).
+		if kind == "king" and n >= KING_RING_FROM or kind == "card" and n >= 25:
+			out.append("train_giant")
+		elif kind == "box" and n >= 20 or kind == "train" and n >= 25:
+			out.append("card_king")
+		return out
 	var out := []
 	for type: int in [(5 if n % 10 == 3 else 9) if n % 5 == 3 or n >= 26 else 0, partner(n)]:
 		var id: String = "train_giant" if type == 5 else "card_king" if type == 9 else ""
