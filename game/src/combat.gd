@@ -119,6 +119,9 @@ func start(kit := {}) -> void:
 	shake = 0
 	flash = 0
 	msg = {}
+	# The first wave can be a boss (a skipped start, a daily run). Its sheets are read on the tap, not as it walks in.
+	for id: String in big_sheets(room + 1):
+		toon_look("foes/" + id)
 	next_wave()
 
 
@@ -470,6 +473,7 @@ func rest_now() -> void:
 	fresh()
 	rest = REST_TIME
 	mode = "rest"
+	warm_big(room + 1)
 	beep(500, 1400, .45)
 	# The arena moves first in full view, then the wave banner dims it.
 	if index_for(room + 1) != field:

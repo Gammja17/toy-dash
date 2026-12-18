@@ -130,13 +130,17 @@ func _mob_line(id: String) -> float:
 
 ## Turns the cartoon light on for one picture. Its light lies beside it, as name_light.webp.
 func toon(file: String) -> void:
+	pen.shader(toon_look(file).get_rid())
+
+
+func toon_look(file: String) -> ShaderMaterial:
 	if not toons.has(file):
 		var out := ShaderMaterial.new()
 		out.shader = load("res://shaders/toon.gdshader")
 		out.set_shader_parameter("guide", load("res://art/%s_light.webp" % file.get_slice("#", 0)))
 		toons[file] = out
 		_tune(file)
-	pen.shader(toons[file].get_rid())
+	return toons[file]
 
 
 func toy_sheet(id: String, big: bool) -> Texture2D:
@@ -186,10 +190,59 @@ func mob_sheet(id: String) -> Texture2D:
 
 
 ## The bosses are large and rare, so they leave the memory after their fight.
+## Those the new wave still shows stay: they were read during the rest before it (warm_big).
+const BIG_FOES := ["king_giant", "king_giant_shield", "box_giant", "card_king", "train_giant"]
+
+
 func drop_king() -> void:
-	for id in ["king_giant", "king_giant_shield", "box_giant", "card_king", "train_giant"]:
-		mob_sheets.erase(id)
-		toons.erase("foes/" + id)
+	var keep := big_sheets(room)
+	for id: String in BIG_FOES:
+		if not keep.has(id):
+			mob_sheets.erase(id)
+			toons.erase("foes/" + id)
+
+
+## The large sheets wave n shows: its boss, or its mini bosses and their partner (see summon).
+func big_sheets(n: int) -> Array:
+	if boss_wave(n):
+		return ["king_giant", "king_giant_shield"] if guard_wave(n) else ["box_giant"]
+	var out := []
+	for type: int in [(5 if n % 10 == 3 else 9) if n % 5 == 3 or n >= 26 else 0, partner(n)]:
+		var id: String = "train_giant" if type == 5 else "card_king" if type == 9 else ""
+		if id and not out.has(id):
+			out.append(id)
+	return out
+
+
+## Pictures read ahead one a frame while nothing is fighting, so an enemy or an effect does not stall
+## the fight the first time it shows. Reading a sheet takes 25 to 60 ms on a phone. main.gd warm_step reads them.
+## An entry is "mob:id", "vfx:id", "extra:id", "tg:id", or a toon look's file.
+var warm_list: Array[String] = []
+
+
+## The rest before wave n reads its bosses and its new enemy first, the sheet and its light on separate frames.
+func warm_big(n: int) -> void:
+	var ids: Array = big_sheets(n) + _type_sheets(INTRO.get(n, 0))
+	ids.reverse()
+	for id: String in ids:
+		if not mob_sheets.has(id):
+			warm_list.push_front("foes/" + id)
+			warm_list.push_front("mob:" + id)
+
+
+## Queues the sheets of ordinary enemy type at the end of warm_list.
+func _warm_mob(type: int) -> void:
+	for id: String in _type_sheets(type):
+		if not warm_list.has("foes/" + id):
+			warm_list += ["mob:" + id, "foes/" + id]
+
+
+## An ordinary enemy's sheets: the crab's shield and the dizzy top are their own sheets.
+func _type_sheets(type: int) -> Array:
+	if type <= 0 or not MOBS.has(FOE_ART[type]):
+		return []
+	var id: String = MOBS[FOE_ART[type]]
+	return [id] + (["crab_shield"] if id == "crab" else ["top_dizzy"] if id == "top" else [])
 
 
 const MOB_TALL := [1.0, MOB_FOOT]

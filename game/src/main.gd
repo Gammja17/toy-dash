@@ -148,6 +148,57 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	frame(minf(.06, delta))
 	online.tick(delta)
+	warm_step()
+
+
+## Set once the lobby's list of enemies and effects is queued (toys.gd warm_list).
+var warm_queued := false
+
+
+## Reads one waiting picture while nothing is fighting. On the web this waits for more.pck.
+func warm_step() -> void:
+	if not more_ready or mode in ["play", "dying"]:
+		return
+	if not warm_queued:
+		warm_queued = true
+		# What the first waves show comes first, in case the player starts early. The rest drains in rests and picks.
+		for type in [1, 2, 3]:
+			_warm_mob(type)
+		# Hearts and magnets drop in the middle of a fight.
+		for id: String in PROPS:
+			warm_list += ["prop:" + id, "props/" + id]
+		for id: String in VFX:
+			warm_list.append("vfx:" + id)
+		for id: String in EXTRA:
+			warm_list.append("extra:" + id)
+		for id: String in TG:
+			warm_list.append("tg:" + id)
+			if TG[id].light:
+				warm_list.append("vfx/telegraph/" + id)
+		var waves := INTRO.keys()
+		waves.sort()
+		for wave: int in waves:
+			_warm_mob(INTRO[wave])
+		for id: String in MOBS.values():
+			if not BIG_FOES.has(id) and not warm_list.has("foes/" + id):
+				warm_list += ["mob:" + id, "foes/" + id]
+	if warm_list.is_empty():
+		return
+	var job: String = warm_list.pop_front()
+	var id := job.get_slice(":", 1)
+	match job.get_slice(":", 0):
+		"mob":
+			mob_sheet(id)
+		"prop":
+			prop_sheet(id)
+		"vfx":
+			vfx_sheet(id)
+		"extra":
+			extra_sheet(id)
+		"tg":
+			tg_sheet(id)
+		_:
+			toon_look(job)
 
 
 func frame(dt: float) -> void:
