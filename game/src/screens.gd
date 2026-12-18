@@ -1170,7 +1170,7 @@ func wave_banner() -> void:
 	pen.rect(0, 92, W, H - 92, "#270e1cb8" if danger else "#0a1d19aa")
 	pen.translate(210, 397 + 26 * (1 - f) ** 2)
 	if danger:
-		unit(("boss_guard" if guard_wave(wave) else "boss_mage") if major else "lancer" if wave % 10 == 3 else "crossbow", 0, -74, 129)
+		unit(("boss_guard" if guard_wave(wave) else "boss_mage") if major else "lancer" if wave % 10 == 3 else "king_card", 0, -74, 129)
 	pen.text(("BOSS" if major else "MINI BOSS") if danger else FIELDS[index_for(wave)], 0, -12, 23, "#ffb277" if danger else ICE)
 	pen.text("WAVE %02d" % wave, 0, 35, 52, WHITE)
 	if danger:
@@ -1188,7 +1188,7 @@ static func boss_intro(wave: int, major := wave % 5 == 0) -> Array:
 		return ["장난감 상자", "폭탄을 던져요. 화나면 딱딱이를 토해요"]
 	if wave % 10 == 3:
 		return ["큰 " + KINDS[5][0], KIND_TIPS[5]]
-	return ["큰 " + KINDS[9][0], KIND_TIPS[9]]
+	return [CARD_KING, "카드 다섯 장을 연달아 던져요"]
 
 
 func first_guide() -> void:

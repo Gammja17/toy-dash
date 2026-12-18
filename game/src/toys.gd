@@ -18,7 +18,9 @@ const FOOT_LINE := .32
 
 ## Enemies that are toys already. The others still use their stand-in picture.
 const MOBS := {"sword": "teeth", "archer": "card", "heavy": "monkey", "boss_mage": "toybox", "lancer": "train", "guard": "crab", "bomber": "frog",
-	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king"}
+	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king", "king_card": "card_king"}
+## Tall bosses are shot in a wider cell with their feet lower. [cell size against the others, foot below the middle]
+const TALL := {"card_king": [1.3, .3]}
 ## Cells of an enemy sheet, 8 across: 12 idle, 8 warning, 12 attacking, 12 falling over.
 const WARN := 12
 const STRIKE := 20
@@ -144,7 +146,7 @@ func mob_sheet(id: String) -> Texture2D:
 
 ## The bosses are large and rare, so they leave the memory after their fight.
 func drop_king() -> void:
-	for id in ["king", "king_shield", "toybox"]:
+	for id in ["king", "king_shield", "toybox", "card_king"]:
 		mob_sheets.erase(id)
 		toons.erase("foes/" + id)
 
@@ -153,7 +155,9 @@ func drop_king() -> void:
 func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, white := 0.0, glow := Color(1, .97, .9)) -> void:
 	var sheet := mob_sheet(id)
 	var edge := sheet.get_width() / 8.0
-	var w := size * MOB_SCALE
+	var tall: Array = TALL.get(id, [1.0, MOB_FOOT])
+	var w: float = size * MOB_SCALE * tall[0]
+	var foot: float = tall[1]
 	pen.save()
 	pen.translate(x, y)
 	if flip:
@@ -161,10 +165,10 @@ func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, 
 	@warning_ignore("integer_division")
 	var part := Rect2(cell % 8 * edge, cell / 8 * edge, edge, edge)
 	toon("foes/" + id)
-	pen.part(sheet, part, -w / 2, -w * (.5 + MOB_FOOT), w, w)
+	pen.part(sheet, part, -w / 2, -w * (.5 + foot), w, w)
 	if white > 0:
 		pen.shader(flat_look.get_rid())
-		pen.part(sheet, part, -w / 2, -w * (.5 + MOB_FOOT), w, w, Color(glow, white))
+		pen.part(sheet, part, -w / 2, -w * (.5 + foot), w, w, Color(glow, white))
 	pen.shader(RID())
 	pen.restore()
 

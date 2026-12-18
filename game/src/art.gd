@@ -60,11 +60,8 @@ const SHIELDS := {
 
 var sprites := {}
 var arenas: Array[Texture2D] = []
-var effect_sheets: Array[Texture2D] = []
 var pillar_art: Texture2D
 var pond_art: Texture2D
-var flame_sheet: Texture2D
-var bump_sheet: Texture2D
 var outline_look: ShaderMaterial
 var stamps := {}
 
@@ -92,14 +89,12 @@ func load_art() -> void:
 			sprites[id] = picture_at("res://art/units/" + id)
 	for id in MAPS:
 		arenas.append(picture_at("res://art/arenas/" + id))
-	for id in ["dust", "spark", "poof"]:
-		effect_sheets.append(picture_at("res://art/effects/" + id))
 	pillar_art = picture_at("res://art/toys/pillar")
 	pond_art = picture_at("res://art/toys/pond")
-	flame_sheet = crisp(picture_at("res://art/vfx/flame"))
-	bump_sheet = crisp(picture_at("res://art/vfx/bump"))
 	outline_look = ShaderMaterial.new()
 	outline_look.shader = load("res://shaders/outline.gdshader")
+	add_look = CanvasItemMaterial.new()
+	add_look.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	flat_look = ShaderMaterial.new()
 	flat_look.shader = load("res://shaders/flat.gdshader")
 	var isle: FontFile = load("res://fonts/GongGothicBold.woff")
@@ -132,7 +127,7 @@ func unit(id: String, x: float, y: float, size: float, flip := false) -> void:
 
 
 func foe_sprite(e: Foe) -> String:
-	return "boss_guard" if e.guard else FOE_ART[e.type]
+	return "boss_guard" if e.guard else "king_card" if e.mini and e.type == 9 else FOE_ART[e.type]
 
 
 ## How far an enemy is into its wind-up. 0 is idle, 1 is the moment of release.
@@ -291,7 +286,7 @@ func put(key: String, x: float, y: float, r: float) -> void:
 
 
 func shard(g: Gem, x: float, y: float, scale := 1.0) -> void:
-	put(str(g.style), x, y, (19 if g.v > .25 else 16) * scale)
+	vfx("gem", x, y + 5, time + g.x * .01, 0, (1.15 if g.v > .25 else .95) * scale)
 
 
 ## "flat" is the drawn look. "toy" builds the UI from rendered toy plastic parts in art/ui/kit.
@@ -452,11 +447,47 @@ func shield_art(e: Foe, front: bool) -> void:
 
 ## The open side, where a hit counts.
 func weak_spot(x: float, y: float) -> void:
-	var s := 1 + .14 * sin(ui_time * 5)
-	pen.glow(x, y, 15, "#7ff0cc88")
-	glint(x, y, 10 * s, "#12423c")
-	glint(x, y, 7.5 * s, "#a4ebd2")
-	glint(x, y, 3.4 * s, "#f4fff8")
+	vfx("weak", x, y, ui_time, 0, 1.2)
+
+
+# Toy effects from art/vfx/toy (tools/pack_vfx.cjs). Each has a body and a glow the ground gets first.
+
+const VFX := preload("res://art/vfx/toy/list.gd").LIST
+const VFX_FPS := 24.0
+var vfx_sheets := {}
+var add_look: CanvasItemMaterial
+
+
+func vfx_sheet(id: String) -> Array:
+	if not vfx_sheets.has(id):
+		vfx_sheets[id] = [load("res://art/vfx/toy/%s.webp" % id), load("res://art/vfx/toy/%s_light.webp" % id)]
+	return vfx_sheets[id]
+
+
+## Draws effect id t seconds after it began. a turns the ones that fly along +x, k scales it.
+## False once a one-off effect is over.
+func vfx(id: String, x: float, y: float, t: float, a := 0.0, k := 1.0) -> bool:
+	var o: Dictionary = VFX[id]
+	var n: int = o.frames
+	var f := floori(t * VFX_FPS)
+	if o.loop:
+		f = posmod(f, n)
+	elif t < 0 or f >= n:
+		return false
+	var pair := vfx_sheet(id)
+	var cell: float = (pair[0] as Texture2D).get_height()
+	var w: float = o.game * k
+	var from := Rect2(f * cell, 0, cell, cell)
+	pen.save()
+	pen.translate(x, y)
+	if o.aim:
+		pen.rotate(a)
+	pen.shader(add_look.get_rid())
+	pen.part(pair[1], from, -w * o.ox, -w * o.oy, w, w)
+	pen.shader(RID())
+	pen.part(pair[0], from, -w * o.ox, -w * o.oy, w, w)
+	pen.restore()
+	return true
 
 
 func draw_map(index: int) -> void:

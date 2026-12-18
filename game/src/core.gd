@@ -48,6 +48,8 @@ const GOLD_PRIZE := 12
 
 const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike"]
 ## Toy names. Types keep their old numbers so saves, logs and rules do not move. See 몬스터_기획.md.
+## The big jack-in-the-box of waves 8, 18 and 28 is drawn as the card king. Its rule is the same.
+const CARD_KING := "카드 킹"
 const FOE_NAMES := ["", "딱딱이", "카드 병정", "북치는 원숭이", "장난감 상자"]
 ## name, colour, seconds between attacks
 const KINDS := {
@@ -678,6 +680,8 @@ func shield(e: Foe) -> bool:
 func foe_name(e: Foe) -> String:
 	if e.type == 4 and e.guard:
 		return "태엽 왕"
+	if e.type == 9 and e.mini:
+		return CARD_KING
 	return ("큰 " if e.mini else "") + str(FOE_NAMES[e.type] if e.type < 5 else KINDS[e.type][0])
 
 

@@ -677,6 +677,7 @@ func collect(a: Pt = null, d := 0.0) -> void:
 		pluck(1175, .11, .016, "sine", .036, 1568)
 	while xp >= need() and pool_now().size():
 		xp -= need()
+		act("level", p.x, p.y + 10)
 		rank += 1
 		stock += 1
 		beep(730, 1640, .32)

@@ -446,9 +446,8 @@ func _threat(e: Foe, hit: bool) -> void:
 	elif (e.t < .58 or e.aim or e.rush or e.rounds) and not first:
 		var x := e.x + e.r * (1.5 if MOBS.has(foe_sprite(e)) else 1.1)
 		var y := e.y - e.r * .83 - 2 * sin(time * 24)
-		diamond(x, y, 9, "#672328")
-		diamond(x, y, 7, "#e24c35")
-		pen.text("!", x, y, 15, WHITE)
+		# The pop-in is held at its fullest frame while the threat lasts.
+		vfx("alert", x, y + 10, 2.5 / VFX_FPS, 0, .9)
 
 
 ## Two red pulses at the edge of the screen as a boss flies into a rage. Time runs on as normal.
@@ -477,8 +476,7 @@ func _crown_pop(e: Foe, bar_y: float) -> void:
 ## A small crown beside an elite's life bar: gold, blue for fast, purple for tough (CROWN_INK).
 
 func _crown(x: float, y: float, rank := 0) -> void:
-	pen.poly([x - 9, y + 5, x - 9, y - 4, x - 4.5, y, x, y - 7, x + 4.5, y, x + 9, y - 4, x + 9, y + 5], "#5a3418")
-	pen.poly([x - 7, y + 3, x - 7, y - 1.5, x - 3.5, y + 1.5, x, y - 4.5, x + 3.5, y + 1.5, x + 7, y - 1.5, x + 7, y + 3], CROWN_INK[rank])
+	vfx(["crown_gold", "crown_blue", "crown_purple"][rank], x, y + 4, 0, 0, .62)
 
 
 func _life_bar(e: Foe, x: float, y: float, w: float) -> void:
@@ -619,7 +617,8 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	_threat(e, hit)
 	if e.full > 1 and (e.type != 4 or drag):
 		var w := 102.0 if e.type == 4 else 68.0 if e.mini else 44.0
-		var top := e.y - e.r * (1.6 if MOBS.has(foe_sprite(e)) else 1.0) - 18
+		# A tall boss carries its bar over its crown.
+		var top := e.y - e.r * (2.75 if TALL.has(MOBS.get(foe_sprite(e), "")) else 1.6 if MOBS.has(foe_sprite(e)) else 1.0) - 18
 		var bar_x := clampf(e.x - w / 2, 16, W - w - 16)
 		var bar_y := e.y + e.r + 9 if top < 96 else top
 		_life_bar(e, bar_x, bar_y, w)
@@ -627,9 +626,8 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 			_crown(bar_x - 9, bar_y + 4, e.rank)
 			_crown_pop(e, bar_y)
 	if e.shell:
-		var mid := e.y - (e.r * .55 if MOBS.has(foe_sprite(e)) else 0.0)
-		pen.ring(e.x, mid, e.r + 10, "#4a2a78", 6)
-		pen.ring(e.x, mid, e.r + 10, "#b07cff", 3)
+		# The toy shell is made for a reach of 20.
+		vfx("shell", e.x, e.y, time, 0, (e.r + 12) / 20.0)
 	if ward(e):
 		pen.ring(e.x, e.y, e.r + 4, "#e5baff", 2)
 	if e.type == 12 and drag and hit and e.twin and not route.any(func(s: Seg) -> bool: return s.foe == e.twin and s.kind == "enemy"):
@@ -664,9 +662,7 @@ func _dropped_shield(e: Foe) -> void:
 
 func _dizzy(e: Foe) -> void:
 	var top := e.y - e.r * 1.9 - 6
-	for i in 3:
-		var a := time * 5 + TAU * i / 3
-		star(e.x + 22 * cos(a), top + 7 * sin(a), 7, a, GOLD, "#533329")
+	vfx("dizzy", e.x, top + 8, time, 0, 1.1)
 	pen.box(e.x - 28, top - 33, 56, 24, 11, "#0a1828e0")
 	pen.text("빈틈!", e.x, top - 21, 15, GOLD)
 
@@ -731,10 +727,7 @@ func _draw_pools() -> void:
 	for z in pools:
 		pen.save()
 		pen.alpha = minf(1, z.t * 3)
-		pen.ring(z.x, z.y, 58, "#ae45ef65")
-		pen.ring(z.x, z.y, 58, "#c88aff", 2)
-		for j in 8:
-			pen.ring(z.x + 39 * sin(j * 4), z.y + 36 * cos(j * 4), 3 + 2 * sin(time * 4 + j), "#ffcaff", 1.5)
+		vfx("puddle", z.x, z.y, time)
 		if z.tick > 0:
 			pen.ring(z.x, z.y, 54, WHITE, 3, z.tick / .6)
 		pen.restore()
@@ -747,10 +740,18 @@ func _draw_shots() -> void:
 			pen.line(o.x, o.y, o.x - o.vx * .04, o.y - o.vy * .04, "#85b7ff" if o.magic else GOLD, 6)
 			pen.ring(o.x, o.y, 6, WHITE)
 			continue
-		pen.glow(o.x, o.y, 18, "#ff4b34cc")
-		pen.line(o.x, o.y, o.x - o.vx * .083, o.y - o.vy * .083, "#ff5d4899", 6)
-		tile(o.x - 6, o.y - 6, 12, 10, 3, "#f64c3e", "#9f2f30")
-		tile(o.x - 3, o.y - 4, 6, 5, 2, "#fff3bc", "#ffa54e")
+		vfx(_shot_look(o), o.x, o.y + 6, time, atan2(o.vy, o.vx), 1.15)
+
+
+## Cards from the card soldiers and the card king, rubber balls from the jack-in-the-box, blocks from the toy box.
+func _shot_look(o: Shot) -> String:
+	if not o.owner:
+		return "shot_ball"
+	if o.owner.type == 4:
+		return "shot_block"
+	if o.owner.type == 2 or o.owner.mini:
+		return "shot_card"
+	return "shot_ball"
 
 
 func _draw_fx() -> void:
@@ -758,7 +759,13 @@ func _draw_fx() -> void:
 	for o in fx:
 		pen.alpha = maxf(0, o.t / .4) * (.12 if drag else 1.0)
 		match o.kind:
-			"sheet": pen.part(effect_sheets[o.sheet], Rect2(clampi(int((.4 - o.t) * 20), 0, 7) * 128, 0, 128, 128), o.x - o.size / 2, o.y - o.size / 2, o.size, o.size)
+			# 0 a landing, 1 a hit that did not kill, 2 a beaten enemy going up in smoke.
+			"sheet":
+				pen.alpha = .12 if drag else 1.0
+				match o.sheet:
+					0: vfx("land", o.x, o.y, .4 - o.t, 0, o.size / 80.0)
+					1: vfx("hit_enemy", o.x, o.y, .4 - o.t, -PI / 2, o.size / 90.0)
+					_: vfx("poof_boss" if o.size > 120 else "poof", o.x, o.y + o.size * .2, .4 - o.t, 0, o.size / (150.0 if o.size > 120 else 90.0))
 			"xp": pen.text("+%s XP" % num(o.amount), clampf(o.x + 42, 44, 376), o.y - 40, 15, "#bcff8d")
 			"bolt":
 				var m := Vector2((o.x + o.to.x) / 2 + 12, (o.y + o.to.y) / 2 - 12)

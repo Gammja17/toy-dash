@@ -573,7 +573,7 @@ func _ready() -> void:
 	g.run_kit = {"daily": {"rule": "boss"}, "mult": 1.0}
 	expect("the boss rush puts a boss in every wave", g.boss_wave(7) and g.boss_wave(8) and g.guard_wave(7) and not g.guard_wave(8) and g.boss_intro(8, true)[0] == "장난감 상자")
 	g.run_kit = {}
-	expect("and only in the boss rush", not g.boss_wave(7) and g.boss_wave(10) and g.boss_intro(8)[0] == "큰 " + g.KINDS[9][0])
+	expect("and only in the boss rush", not g.boss_wave(7) and g.boss_wave(10) and g.boss_intro(8)[0] == g.CARD_KING)
 	g.run_kit = {}
 	g.dash = null
 	g.bank = 7
