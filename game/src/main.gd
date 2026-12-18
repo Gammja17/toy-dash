@@ -470,6 +470,27 @@ func _dash_ring() -> void:
 				_dash_piece(n, r, gap, i, 1, w, w, cx, cy)
 		elif i == charges and refill > 0:
 			_dash_piece(n, r, gap, i, minf(1, refill / delay()), RING_FILL, RING_FILL_IN, cx, cy)
+	if relic(RELIC_BEAT):
+		_beat_pips(cx, cy + (r + 4) * DEPTH + 9)
+
+
+## 박자 돌진: one pip per dash of the beat under the ring. The last pip, gold, is the dash that comes back.
+func _beat_pips(cx: float, y: float) -> void:
+	var done := swipes % RELIC_BEAT_EVERY
+	for i in RELIC_BEAT_EVERY:
+		var x := cx + (i - (RELIC_BEAT_EVERY - 1) / 2.0) * 10
+		var last := i == RELIC_BEAT_EVERY - 1
+		if last and done == RELIC_BEAT_EVERY - 1:
+			# The next dash is free: the gold pip beats.
+			var s := 1 + .25 * absf(sin(ui_time * 6))
+			pen.disc(x, y, 4.6 * s, "#4a2418")
+			pen.disc(x, y, 3.4 * s, GOLD)
+		elif last:
+			pen.disc(x, y, 4, "#4a2418")
+			pen.ring(x, y, 2.6, GOLD, 1.4)
+		else:
+			pen.disc(x, y, 4, "#16302a")
+			pen.disc(x, y, 2.8, RING_ON_IN if i < done else "#46645a")
 
 
 const RING_SHADOW := Color(.03, .1, .13, .2)
@@ -1098,6 +1119,10 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	# Who is an enemy shows on the ground, not on the toy.
 	# The toy casts a soft shadow away from the sun, under the red ring.
 	ground_shadow(e.x + e.r * .3, e.y + e.r * .95, e.r * 1.75)
+	# A card king or big train leading a boss wave stands on a gold rim.
+	if e.lord:
+		pen.oval(e.x, e.y + e.r * .84, e.r * 1.3 + 9, e.r * .62 + 6, "#7a4c14")
+		pen.oval(e.x, e.y + e.r * .84, e.r * 1.3 + 7, e.r * .62 + 4.5, GOLD)
 	pen.oval(e.x, e.y + e.r * .84, e.r * 1.3, e.r * .62, "#e8433a")
 	pen.oval(e.x, e.y + e.r * .84, e.r * 1.3 - 3, e.r * .62 - 2.4, "#7a2233b0")
 	var recoil := maxf(0, e.blink / .13)
@@ -1123,6 +1148,10 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	pen.translate(e.x + o.x, foot + o.y)
 	pen.scale(maxf(.02, o.sx), maxf(.02, o.sy))
 	pen.translate(-e.x, -foot)
+	if e.lord:
+		pen.translate(e.x, foot)
+		pen.scale(LORD_SIZE, LORD_SIZE)
+		pen.translate(-e.x, -foot)
 	if shield(e):
 		shield_art(e, false)
 	elif e.guard and e.dazed > 0:
@@ -1135,10 +1164,12 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		_dizzy(e)
 	cast_glint(e)
 	_threat(e, hit)
+	if e.lord and e.type != 9:
+		_lord_crown(e)
 	if e.full > 1 and (not leads(e) or drag):
 		var w := 102.0 if leads(e) else 68.0 if e.mini else 44.0
 		# A tall boss carries its bar over its crown.
-		var top := e.y - e.r * (2.75 if TALL.has(MOBS.get(foe_sprite(e), "")) else 1.6 if MOBS.has(foe_sprite(e)) else 1.0) - 18
+		var top := e.y - e.r * (2.75 if TALL.has(MOBS.get(foe_sprite(e), "")) else 1.6 if MOBS.has(foe_sprite(e)) else 1.0) * (LORD_SIZE if e.lord else 1.0) - (40 if e.lord else 18)
 		var bar_x := clampf(e.x - w / 2, 16, W - w - 16)
 		var bar_y := e.y + e.r + 9 if top < 96 else top
 		_life_bar(e, bar_x, bar_y, w)
@@ -1158,6 +1189,22 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		var h := e.y - e.r - (26 if e.full > 1 else 14)
 		pen.poly([e.x - 7, h - 6, e.x + 7, h - 6, e.x, h + 5], "#533329")
 		pen.poly([e.x - 5, h - 5, e.x + 5, h - 5, e.x, h + 3], GOLD)
+
+
+## A card king or big train leading a boss wave is drawn this much bigger than its mini boss self. Only the picture:
+## its reach stays e.r.
+const LORD_SIZE := 1.25
+
+
+## The lord's gold crown over its head, the elites' crown art at boss size. The card king wears its own already.
+func _lord_crown(e: Foe) -> void:
+	var k := 2.75 if TALL.has(MOBS.get(foe_sprite(e), "")) else 1.6 if MOBS.has(foe_sprite(e)) else 1.0
+	var y := maxf(112, e.y - e.r * k * LORD_SIZE - 8 + 2 * sin(ui_time * 3))
+	pen.save()
+	pen.translate(e.x, y)
+	pen.scale(2.2, 2.2)
+	_crown(0, 0, 0)
+	pen.restore()
 
 
 ## The spot the king will slam fills, then turns red and is gone when he lands.
@@ -1545,12 +1592,15 @@ func _hud(route: Array[Seg]) -> void:
 		pen.scale(.32, .32)
 		icon("gold", 0, 0, GOLD)
 		pen.restore()
+	chapter_clock(273 if merchant_ahead(wave) else 256, 47.5)
 	var coin := _hud_puff("bank", bank)
-	var gold_w := pen.measure(commas(bank), 18)
+	# Five digits and more get a smaller size so the coins never run into the wave title.
+	var gold_size := minf(18.0, 18.0 * 52.0 / maxf(1.0, pen.measure(commas(bank), 18)))
+	var gold_w := pen.measure(commas(bank), gold_size)
 	pen.save()
 	pen.translate(344, 31)
 	pen.scale(coin, coin)
-	pen.text(commas(bank), 0, 0, 18, GOLD, "right")
+	pen.text(commas(bank), 0, 0, gold_size, GOLD, "right")
 	pen.restore()
 	pen.save()
 	pen.translate(344 - gold_w * coin - 15, 31)

@@ -684,6 +684,7 @@ func _ready() -> void:
 	_chapters()
 	_bosses()
 	_relics()
+	_polish()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -2532,5 +2533,201 @@ func _relics() -> void:
 		if g.relics.size():
 			break
 	expect("the replay bot takes the first relic card", first_card >= 0 and g.relics == [first_card])
+	drop(g)
+	clear()
+
+
+## A tap on the pause or result screen: down and up on one spot, then a frame to draw what it changed.
+func _tap(g: Node2D, x: float, y: float) -> void:
+	g.touch_down(1, Core.Pt.new(x, y))
+	g.touch_up(1, Core.Pt.new(x, y))
+	g.frame(.016)
+
+
+## Polish: the time star's clock, the beat pips, relic names on pause, the result column, the level chest and the
+## big bosses' look, and the tag on the first wave past the old best.
+func _polish() -> void:
+	clear()
+	# The time star's clock.
+	var g := _at(5)
+	g.next_wave()
+	expect("an even chapter's clock starts at its limit", is_equal_approx(g.chapter_left(), g.star_secs(2)))
+	g.run_time += 30.0
+	expect("and counts fight time down", is_equal_approx(g.chapter_left(), g.star_secs(2) - 30.0))
+	var left0: float = g.chapter_left()
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.mode = "rest"
+	g.rest = 3.0
+	g.frame(.25)
+	expect("it stands still between waves of the chapter", is_equal_approx(g.chapter_left(), left0))
+	g.stars[1] = 4
+	expect("no clock once the time star is lit", g.chapter_left() < 0)
+	g.stars[1] = 0
+	g.run_time = g.chapter_from + g.star_secs(2) + .1
+	expect("no clock once the time is up", g.chapter_left() < 0)
+	g.run_time = g.chapter_from + 10.0
+	g.room = 10
+	g.rest = 0.0
+	expect("the clock runs through the boss wave", g.chapter_left() > 0)
+	g.mode = "play"
+	g.spawn_left = 1
+	g.spawn_timer = 9.0
+	g.ui_skin = "toy"
+	g.frame(.016)
+	g.ui_skin = "flat"
+	g.frame(.016)
+	expect("the fight bar draws the clock in both looks", g.mode == "play" and g.chapter_left() > 0)
+	g.rest = 3.0
+	expect("and hides it in the rest after the boss", g.chapter_left() < 0)
+	g.rest = 0.0
+	g.room = 11
+	expect("odd chapters have no clock", g.chapter_left() < 0)
+	g.room = 9
+	g.first = true
+	expect("no clock in the first run", g.chapter_left() < 0)
+	g.first = false
+	g.run_kit = {"daily": {"goal": 10}}
+	expect("nor in a daily run", g.chapter_left() < 0)
+	drop(g)
+	# The clock and the star agree: time left when the boss falls lights it, none left does not.
+	expect("it turns red in the last seconds", g.STAR_WARN > 0 and g.STAR_WARN < g.star_secs(2))
+	var lit := []
+	for spare in [.5, -.5]:
+		clear()
+		g = _at(5)
+		g.next_wave()
+		g.room = 10
+		g.boss = true
+		g.run_time = g.chapter_from + g.star_secs(2) - spare
+		var shown: bool = g.chapter_left() > 0
+		g.rest_now()
+		lit.append([shown, g.star_bits(2) & 4 > 0])
+		drop(g)
+	expect("the clock shows exactly while the time star can still be lit", lit == [[true, true], [false, false]])
+	# 박자 돌진 pips: the gold one stands for the dash that comes back.
+	g = _at(6)
+	_give(g, g.RELIC_BEAT)
+	g.mode = "play"
+	g.swipes = g.RELIC_BEAT_EVERY - 1
+	g.charges = 1
+	_dash_up(g)
+	expect("with three pips lit the next dash is free", g.charges == 1 and g.swipes % g.RELIC_BEAT_EVERY == 0)
+	g.dash = null
+	g.charges = 1
+	_dash_up(g)
+	expect("and the pips start over after it", g.charges == 0 and g.swipes % g.RELIC_BEAT_EVERY == 1)
+	g.dash = null
+	g.swipes = g.RELIC_BEAT_EVERY - 1
+	g.spawn_left = 1
+	g.spawn_timer = 9.0
+	g.frame(.016)
+	expect("the pips draw under the dash ring", g.mode == "play")
+	drop(g)
+	# Relic names on the pause screen.
+	g = _at(6)
+	g.relics = [9, 0]
+	g.levels[1] = g.LIMIT[1]
+	g.levels[2] = 1
+	g.perks = [1, 2]
+	g.evolved = [0]
+	g.mode = "play"
+	g.pause()
+	g.frame(.016)
+	expect("each relic badge is a button", g.buttons.size() >= 4)
+	expect("no relic named before a tap", g.relic_tip == -1)
+	_tap(g, 136, 198)
+	expect("a tap on a badge names that relic", g.relic_tip == 9 and g.mode == "pause")
+	_tap(g, 284, 232)
+	expect("a tap just under a badge names it too", g.relic_tip == 0)
+	_tap(g, 210, 262)
+	expect("a tap on the line puts it away", g.relic_tip == -1)
+	_tap(g, 136, 198)
+	g.ui_time += g.RELIC_TIP_TIME + .1
+	g.frame(.016)
+	expect("and it goes away by itself", g.relic_tip == -1)
+	expect("the pause screen names the evolution", g.evolved_name(1) == g.EVOLVE[0][2] and g.evolved_name(2) == "")
+	_tap(g, 210, 490)
+	expect("the resume button still works with relics shown", g.mode != "pause")
+	drop(g)
+	# The result column.
+	g = _at(6)
+	g.demise = {"why": "카드 병정", "t": 0.0}
+	g.run_missions = 1
+	g.evolved = [0]
+	var full: Array = g.result_flow()
+	expect("a full result keeps its old places", full[0] == 434.0 and full[1] == 546.0 and full[2] == 0.0)
+	g.demise = {}
+	g.run_missions = 0
+	g.evolved = []
+	var plain: Array = g.result_flow()
+	expect("a plain result leaves no gap over the chapter panel", plain[0] == 387.0)
+	expect("and sits in the middle above the retry button", plain[2] > 0 and absf((10 + plain[2]) - (552 - plain[1] - plain[2])) < 1)
+	g.give_up()
+	g.frame(.016)
+	expect("the plain result draws", g.mode == "lost")
+	drop(g)
+	# The level chest with every augment learnt and an evolution ready.
+	g = _at(5)
+	for k in g.LIMIT.size():
+		g.levels[k] = g.LIMIT[k]
+	g.perks = [1, 2]
+	g.mode = "rest"
+	g.rest = 3.0
+	g.chest_due = true
+	g.frame(.016)
+	var bank0: int = g.bank
+	g.take(g.CHEST_LEVEL)
+	expect("a level chest offers the ready evolution", g.bank == bank0 and g.mode == "pick" and g.choices == [g.EVO + 0])
+	g.take(g.EVO + 0)
+	expect("which can be taken", g.evolved == [0] and g.mode == "rest")
+	g.evolved = range(g.EVOLVE.size())
+	g.chest_due = true
+	g.frame(.016)
+	bank0 = g.bank
+	g.take(g.CHEST_LEVEL)
+	expect("with nothing at all left it still pays coins", g.bank > bank0 and g.mode == "rest")
+	drop(g)
+	# The big bosses: drawn bigger with a gold rim and crown, the same reach as the mini boss.
+	g = _at(4)
+	g.next_wave()
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.enemy(9, 120, 330, 9.0, true, true)
+	g._make_lord(g.foes[-1])
+	g.enemy(9, 300, 330, 9.0, true, true)
+	g.enemy(5, 210, 230, 9.0, true, true)
+	g._make_lord(g.foes[-1])
+	g.mode = "play"
+	g.frame(.016)
+	expect("a lord is drawn bigger than its mini boss self", g.LORD_SIZE > 1.1)
+	expect("but keeps the same reach", g.foes[0].r == g.foes[1].r and g.foes[0].lord and not g.foes[1].lord)
+	drop(g)
+	# The first wave past the old best.
+	g = fresh()
+	g.best = 12
+	g.start({})
+	g.first = false
+	expect("the first wave past the old best is tagged", g.record_wave(13) and not g.record_wave(12) and not g.record_wave(14))
+	g.run_kit = {"daily": {"goal": 10}}
+	expect("but not in a daily run", not g.record_wave(13))
+	g.run_kit = {}
+	g.room = 12
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.boss = false
+	g.mode = "play"
+	g.rest_now()
+	g.ui_time += 1.0
+	g.frame(.3)
+	expect("its banner draws", g.mode == "rest")
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	expect("a first run has no old best to pass", not g.record_wave(1))
 	drop(g)
 	clear()

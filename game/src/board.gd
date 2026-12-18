@@ -408,3 +408,27 @@ func chapter_dash(n: int) -> void:
 ## Stars lit for the first time in this run, and what they paid.
 func run_new_stars() -> int:
 	return run_stars.filter(func(r: Array) -> bool: return r[2]).size()
+
+
+## The time star's clock turns red with this many seconds left.
+const STAR_WARN := 20.0
+
+
+## Seconds left on an even chapter's time star while it can still be lit in this run, else -1: odd chapters, a star
+## already lit, a chapter not begun in this run, the rest after its boss, or the time run out.
+func chapter_left() -> float:
+	if not goals_on() or room < 1 or rest > 0 and room % CHAPTER_WAVES == 0:
+		return -1.0
+	var c := chapter_of(room)
+	if c % 2 or c > CHAPTERS or chapter_from < 0 or star_bits(c) & 4:
+		return -1.0
+	var left := star_secs(c) - (run_time - chapter_from)
+	return left if left > 0 else -1.0
+
+
+## The best wave when this run began. The first wave past it gets a gold tag on its banner and a chime.
+var best_before := 0
+
+
+func record_wave(wave: int) -> bool:
+	return best_before > 0 and wave == best_before + 1 and not first and not run_kit.has("daily")

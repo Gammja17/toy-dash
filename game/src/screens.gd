@@ -2178,12 +2178,20 @@ func camp_menu() -> void:
 
 
 func _paused() -> void:
-	# Relics stand on both sides of the hero, three to a row, nearest first.
+	# Relics stand on both sides of the hero, three to a row, nearest first. A tap on one, or just under it, names it.
+	if ui_time - relic_tip_at > RELIC_TIP_TIME or not relics.has(relic_tip):
+		relic_tip = -1
 	for i in relics.size():
 		@warning_ignore("integer_division")
 		var j := i / 2
 		var out := 30.0 * (j % 3)
-		relic_badge(relics[i], 136 - out if i % 2 == 0 else 284 + out, 198 + 31 * (j / 3), 12)
+		var bx := 136 - out if i % 2 == 0 else 284 + out
+		var by := 198.0 + 31 * (j / 3)
+		if relics[i] == relic_tip:
+			pen.ring(bx, by, 15.5, CREAM, 2.5)
+		relic_badge(relics[i], bx, by, 12)
+		# The last row reaches down past the badge, so a thumb under it still lands.
+		button(bx - 15, by - 15, 30, 54 if j / 3 == (relics.size() - 1) / 6 else 31, _relic_tip.bind(relics[i]))
 	for i in cap:
 		pen.text("♥", 210 + (i - (cap - 1) / 2.0) * 29, 278, 23, "#ff8079" if i < hp else "#53655a")
 	pen.text("돌진 %d회     한 칸 충전 %.2f초" % [slots(), delay()], 210, 312, 16, CREAM)
@@ -2192,14 +2200,21 @@ func _paused() -> void:
 		var k: int = perks[i]
 		var x := 210 + (i % 4 - (mini(4, perks.size() - i / 4 * 4) - 1) / 2.0) * 94
 		var y := 365 + i / 4 * 27 if perks.size() > 8 else 376 + i / 4 * 49
+		# An augment that evolved this run sits on an orange disc and shows the evolution's name.
+		var evo_name := evolved_name(k)
+		if evo_name:
+			pen.disc(x - 18, y, 15, "#ffb35c55")
 		pen.save()
 		pen.translate(x - 18, y)
 		pen.scale(.67, .67)
 		icon(k, 0, 0, aug_ink(k))
 		pen.restore()
-		pen.text("Lv.%d" % levels[k], x + 17, y, 14, CREAM)
+		if evo_name and perks.size() > 8:
+			fit(evo_name, x + 1, y, 14, 56, "#ffb35c", "left")
+		else:
+			pen.text("Lv.%d" % levels[k], x + 17, y, 14, CREAM)
 		if perks.size() <= 8:
-			pen.text(AUGMENTS[k], x, y + 20, 12, ICE)
+			pen.text(evo_name if evo_name else AUGMENTS[k], x, y + 20, 12, "#ffb35c" if evo_name else ICE)
 	if perks.is_empty():
 		pen.text("초록 결정을 모으면 돌진을 강화할 수 있어요", 210, 388, 15, GOLD)
 		pen.text("보스는 하트 2개를 떨어뜨려요", 210, 417, 14, CREAM)
@@ -2212,6 +2227,47 @@ func _paused() -> void:
 	if pairs_done():
 		fit(pair_line(), 210, 712, 14, 380, GOLD, "center")
 	fit(mission_line(), 210, 736 if pairs_done() else 712, 14, 380, ICE, "center")
+	if relic_tip >= 0:
+		_relic_tip_line(relic_tip)
+
+
+## The name of the evolution augment k grew into this run, or "".
+func evolved_name(k: int) -> String:
+	for i in evolved:
+		if EVOLVE[i][0] == k:
+			return EVOLVE[i][2]
+	return ""
+
+
+## The relic named on the pause screen, and when it was tapped. It goes away by itself.
+var relic_tip := -1
+var relic_tip_at := -9.0
+const RELIC_TIP_TIME := 4.0
+
+
+func _relic_tip(i: int) -> void:
+	relic_tip = -1 if relic_tip == i else i
+	relic_tip_at = ui_time
+
+
+## Under the badges, over the hearts: the relic's name and what it gives, and what it costs on a second line.
+func _relic_tip_line(i: int) -> void:
+	var info: Array = RELIC_INFO[i]
+	var cost: String = info[2]
+	var h := 52.0 if cost else 36.0
+	var u := clampf((ui_time - relic_tip_at) / .12, 0, 1)
+	pen.save()
+	pen.alpha = clampf(minf(u, (RELIC_TIP_TIME - (ui_time - relic_tip_at)) / .3), 0, 1)
+	pen.translate(0, 6 * (1 - u))
+	panel_box(24, 246, 372, h, 14, "#0d1f23f2", "#ffffff22")
+	relic_badge(i, 50, 246 + h / 2, 12)
+	var name_w := pen.measure(info[0], 16)
+	pen.text(info[0], 72, 264, 16, GOLD, "left")
+	fit(info[1], 72 + name_w + 12, 264, 15, 306 - name_w, WHITE, "left")
+	if cost:
+		fit(cost, 72, 284, 14, 306, GEAR_RED, "left")
+	pen.restore()
+	button(24, 246, 372, h, _relic_tip.bind(i))
 
 
 ## The finished augment pairs and what they add.
@@ -2268,28 +2324,48 @@ func _confetti() -> void:
 		pen.restore()
 
 
+## The result's column from the score down flows: a line that is not there leaves no gap. A short column sits lower,
+## in the middle of the room between the hero and the retry button. Gives [the last line before the chapter panel,
+## the column's bottom, how far it all moves down]; with every line there nothing moves.
+func result_flow() -> Array:
+	var today: Dictionary = run_kit.get("daily", {})
+	var busy: bool = demise.size() > 0 or today.size() > 0
+	var c := 387.0 + (26.0 if busy else 0.0) + ((21.0 if busy else 26.0) if run_missions else 0.0)
+	var end := c + 9
+	if not today.size():
+		end = c + 18 + 60
+	if evolved.size() or relics.size():
+		end += (22.0 if not today.size() else 17.0) + 12
+	return [c, end, maxf(0, (290 - (end - 272)) / 2 - 10)]
+
+
 func _result() -> void:
+	var today: Dictionary = run_kit.get("daily", {})
+	var kept := evolved.size() > 0 or relics.size() > 0
+	var flow := result_flow()
+	var c: float = flow[0]
+	var end: float = flow[1]
+	var dy: float = flow[2]
 	if new_record():
 		_confetti()
-		pen.box(148, 236, 124, 30, 15, "#ffcb70")
-		pen.text("최고 기록!", 210, 251, 16, "#26221c")
+		pen.box(148, 236 + dy, 124, 30, 15, "#ffcb70")
+		pen.text("최고 기록!", 210, 251 + dy, 16, "#26221c")
 		if not cheered:
 			cheered = true
 			chime([523, 659, 784, 1046, 1318], .08, .05)
-	pen.text("%d 점" % score, 210, 294, 41, GOLD)
+	pen.text("%d 점" % score, 210, 294 + dy, 41, GOLD)
 	var at := board_place()
-	var today: Dictionary = run_kit.get("daily", {})
 	var line := "오늘 최고 %s점" % commas(maxi(score, daily_best)) if today.size() else "최고 %d점     최고 웨이브 %d" % [maxi(score, high), best]
 	if at.size():
 		line = "%d위%s     " % [at.rank, " 신기록" if at.record else ""] + line
-	pen.text(line, 210, 332, 16, CREAM)
+	pen.text(line, 210, 332 + dy, 16, CREAM)
 	var counts := ["처치 %d" % kills, "돌진 %d" % swipes]
 	if run_elites:
 		counts.append("왕관 %d" % run_elites)
 	if dodges:
 		counts.append("회피 %d" % dodges)
 	counts.append("최고 %d콤보" % record)
-	fit(("    " if counts.size() > 3 else "     ").join(counts), 210, 361, 17, 380, WHITE, "center")
+	fit(("    " if counts.size() > 3 else "     ").join(counts), 210, 361 + dy, 17, 380, WHITE, "center")
 	var bits := ["전투 %.1f초" % run_time]
 	if clean_waves:
 		bits.append("무사 통과 %d" % clean_waves)
@@ -2301,18 +2377,18 @@ func _result() -> void:
 	if run_dia:
 		bits.append("다이아 +%d" % run_dia)
 	var line2 := ("    " if bits.size() > 2 else "     ").join(bits)
-	fit(line2, 210, 387, 16, 380, ICE, "center")
+	fit(line2, 210, 387 + dy, 16, 380, ICE, "center")
 	if today.size() and not demise.size():
-		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 413, 16, GOLD)
+		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 413 + dy, 16, GOLD)
 	if demise.size():
-		pen.text("%s에 쓰러졌어요" % demise.why, 210, 413, 16, RED)
+		pen.text("%s에 쓰러졌어요" % demise.why, 210, 413 + dy, 16, RED)
 	if run_missions:
-		var busy: bool = demise.size() > 0 or today.size() > 0
-		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, 434 if busy else 413, 15, GOLD)
+		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, c + dy, 15, GOLD)
 	if not today.size():
-		_chapter_result(452)
+		_chapter_result(c + 18 + dy)
 	# Evolutions and this run's relics share one line: the evolution names, or else 보물, then the relic icons.
-	if evolved.size() or relics.size():
+	if kept:
+		var ty := end - 12 + dy
 		var label := "진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])) if evolved.size() else "보물"
 		var trove := 22.0 * relics.size() + (8.0 if relics.size() else 0.0)
 		# Names that would shrink past reading are counted instead.
@@ -2320,9 +2396,9 @@ func _result() -> void:
 			label = "진화 %d" % evolved.size()
 		var tw := minf(pen.measure(label, 15), 380 - trove)
 		var x0 := 210 - (tw + trove) / 2
-		fit(label, x0 + tw / 2, 534, 15, tw, "#ffb35c" if evolved.size() else TIERS[4], "center")
+		fit(label, x0 + tw / 2, ty, 15, tw, "#ffb35c" if evolved.size() else TIERS[4], "center")
 		for i in relics.size():
-			relic_badge(relics[i], x0 + tw + 19 + i * 22, 534, 10)
+			relic_badge(relics[i], x0 + tw + 19 + i * 22, ty, 10)
 	icon_button(70, 558, "retry", again, "한 번 더", 280, true)
 	# With coins for a workshop talent, a way there sits beside home and ranking.
 	var shop := talent_ready()
@@ -2672,7 +2748,7 @@ func _chest_ui(t: float) -> void:
 	var rows := [
 		["코인 주머니", "+%d 코인을 바로 받아요" % chest_gold(), GOLD],
 		["하트 상자", "하트 2칸 회복" if hp < cap else "최대 하트 +1칸, 1칸 회복", "#ff8079"],
-		["강화 상자", "강화를 하나 더 골라요" if pool_now().size() else "+%d 코인을 바로 받아요" % chest_gold(), ICE]]
+		["강화 상자", "강화를 하나 더 골라요" if pool_now().size() else "진화 카드를 골라요" if evolve_ready().size() else "+%d 코인을 바로 받아요" % chest_gold(), ICE]]
 	if shop:
 		rows[1] = ["큰 하트", "최대 하트 +1칸, 모두 회복", "#ff8079"]
 		rows[2] = ["강화 두 번", "강화를 두 번 골라요" if pool_now().size() else "더 배울 강화가 없어요", ICE]
@@ -2748,6 +2824,11 @@ func wave_banner() -> void:
 		var who := boss_intro(wave, major)
 		pen.text(who[0], 0, 82, 24, GOLD)
 		pen.text(who[1], 0, 111, 16, "#f3e6cf")
+	# The first wave past the old best: the result's gold tag, with a small hop as the banner comes in.
+	if record_wave(wave):
+		var ty := (146.0 if danger else 84.0) - 6 * absf(sin(minf(t * 6, 1) * PI))
+		pen.box(-62, ty - 15, 124, 30, 15, "#ffcb70")
+		pen.text("최고 웨이브!", 0, ty, 16, "#26221c")
 	pen.restore()
 
 
@@ -2899,3 +2980,15 @@ func star_toast() -> void:
 	icon("gold", 0, 0, GOLD)
 	pen.restore()
 	pen.restore()
+
+
+## The time star's clock in the fight bar, after the wave pips: a small star and the time left. Red near the end.
+func chapter_clock(x: float, y: float) -> void:
+	var left := chapter_left()
+	if left < 0:
+		return
+	var s := ceili(left)
+	var warn := left <= STAR_WARN
+	star(x, y, 6.5, 0, RED if warn else GOLD, "#7a4c14")
+	@warning_ignore("integer_division")
+	pen.text("%d:%02d" % [s / 60, s % 60], x + 10, y + .5, 14, RED if warn else CREAM, "left")

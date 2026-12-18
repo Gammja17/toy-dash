@@ -61,6 +61,7 @@ func start(kit := {}) -> void:
 	clean_run = 0
 	spawned = 0
 	high_before = high
+	best_before = best
 	cheered = false
 	combo_sum = {}
 	crowns = []
@@ -537,6 +538,8 @@ func rest_now() -> void:
 	mode = "rest"
 	warm_big(room + 1)
 	beep(500, 1400, .45)
+	if record_wave(room + 1):
+		chime([784, 988, 1175, 1568], .07, .045)
 	# The arena moves first in full view, then the wave banner dims it.
 	if index_for(room + 1) != field:
 		rest += .95
@@ -969,9 +972,9 @@ func chest_gold() -> int:
 	return 20 + 2 * room
 
 
-## What a chest gives. A level chest with nothing left to learn pays gold instead.
+## What a chest gives. A level chest with nothing left to learn and no evolution ready pays gold instead.
 func open_reward(k: int) -> void:
-	if k == CHEST_GOLD or k == CHEST_LEVEL and pool_now().is_empty():
+	if k == CHEST_GOLD or k == CHEST_LEVEL and pool_now().is_empty() and evolve_ready().is_empty():
 		pay(chest_gold())
 		note("코인 주머니  +%d 코인" % chest_gold())
 	elif k == MERCH_HEART:
