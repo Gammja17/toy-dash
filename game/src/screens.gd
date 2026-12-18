@@ -429,8 +429,7 @@ func _gear_roll_card(y: float) -> void:
 	else:
 		pen.save()
 		pen.translate(53, y + 42)
-		pen.scale(1.4, 1.4)
-		chest(0, 0)
+		icon("chest", 0, 0, CREAM)
 		pen.restore()
 	pen.text("뽑는 중" if spin else AUGMENTS[k] if have else "증강 뽑기", 87, y + 28, 20, WHITE, "left")
 	fit("어떤 증강이 나올까요" if spin else AUG_LINES[k] if have else "증강 하나를 들고 시작해요", 87, y + 58, 15, 206, "#d0e3d8")
@@ -1115,9 +1114,10 @@ func _chest_ui(t: float) -> void:
 		pen.box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.box(34, y, 352, 106, 18, row[2] + ("66" if held else "3d"), row[2] + "b0", 1.5)
 		pen.save()
-		pen.translate(75, y + 60)
-		pen.scale(1.7, 1.7)
-		chest(0, 0)
+		pen.translate(75, y + 54)
+		pen.scale(1.25, 1.25)
+		var k: int = choices[i]
+		icon("gold" if k == CHEST_GOLD else "heart" if k == CHEST_HEART or k == MERCH_HEART else "chest", 0, 0, row[2])
 		pen.restore()
 		pen.text(row[0], 116, y + 36, 22, row[2], "left")
 		fit(row[1], 116, y + 70, 16, 252, "#eef5f0")

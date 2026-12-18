@@ -917,16 +917,40 @@ func _fight(guide: Array[Seg]) -> void:
 	_hud(route)
 
 
+## Score and gold puff up for a moment when they grow.
+var hud_seen := {"score": 0, "bank": 0}
+var hud_pop := {"score": -9.0, "bank": -9.0}
+
+
+func _hud_puff(key: String, value: int) -> float:
+	if value > hud_seen[key]:
+		hud_pop[key] = ui_time
+	hud_seen[key] = value
+	return 1 + .24 * maxf(0, 1 - (ui_time - hud_pop[key]) / .28)
+
+
 func _hud(route: Array[Seg]) -> void:
 	pen.rect(0, 0, W, 92, "#102620")
+	# A darker step under the bar gives it a little thickness.
+	pen.rect(0, 88, W, 4, "#0a1a15")
 	var wave := room + 1 if rest > 0 else room
 	if first:
 		fit(" ".join(TITLE), 18, 32, 22, 124, WHITE)
 	else:
-		fit("%d 점" % score, 18, 32, 22, 108, WHITE)
+		var puff := _hud_puff("score", score)
+		pen.save()
+		pen.translate(25, 31)
+		pen.scale(.5 * puff, .5 * puff)
+		icon("score", 0, 0, GOLD)
+		pen.restore()
+		pen.save()
+		pen.translate(41, 32)
+		pen.scale(puff, puff)
+		fit(commas(score), 0, 0, 22, 92, WHITE)
+		pen.restore()
 	pen.text("WAVE %02d" % wave, 203, 29, 20, RED if boss_wave(wave) else WHITE)
 	for i in 5:
-		pen.box(164 + i * 16, 46, 13, 3, 1.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
+		pen.box(162 + i * 16, 45, 13, 5, 2.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
 	# A small coin after the dashes when this stretch ends with the merchant.
 	if merchant_ahead(wave):
 		pen.save()
@@ -934,7 +958,18 @@ func _hud(route: Array[Seg]) -> void:
 		pen.scale(.32, .32)
 		icon("gold", 0, 0, GOLD)
 		pen.restore()
-	pen.text("%d G" % bank, 344, 31, 17, GOLD, "right")
+	var coin := _hud_puff("bank", bank)
+	var gold_w := pen.measure(commas(bank), 18)
+	pen.save()
+	pen.translate(344, 31)
+	pen.scale(coin, coin)
+	pen.text(commas(bank), 0, 0, 18, GOLD, "right")
+	pen.restore()
+	pen.save()
+	pen.translate(344 - gold_w * coin - 15, 31)
+	pen.scale(.46 * coin, .46 * coin)
+	icon("gold", 0, 0, GOLD)
+	pen.restore()
 	down(360, 5, 59, 57)
 	for x in [377, 388]:
 		pen.box(x, 21, 5, 20, 2, WHITE)
@@ -943,9 +978,15 @@ func _hud(route: Array[Seg]) -> void:
 		button(360, 5, 59, 57, pause)
 	var full := pool_now().is_empty()
 	var part := 1.0 if full else clampf(xp / need(), 0, 1)
-	pen.text("Lv.%d" % (rank + 1), 18, 72, 15, ICE, "left")
-	pen.box(68, 69, 235, 6, 3, "#35544b")
-	pen.box(68, 69, 235 * part, 6, 3, ICE)
+	# The level sits in a round badge at the head of a thicker bar.
+	pen.box(64, 66, 241, 12, 6, "#35544b")
+	if part > 0:
+		pen.box(64, 66, maxf(12, 241 * part), 12, 6, ICE)
+		pen.box(70, 68, maxf(0, 241 * part - 12), 3, 1.5, "#d8fff3")
+	pen.disc(40, 72, 17, ICE)
+	pen.disc(40, 72, 14, "#102620")
+	pen.text("Lv", 40, 65, 9, ICE)
+	pen.text("%d" % (rank + 1), 40, 76, 15, WHITE)
 	pen.text("MAX" if full else "XP  %s / %d" % [num(xp * 4), need() * 4], 401, 72, 14, WHITE, "right")
 	var chief: Foe = null
 	for e in foes:

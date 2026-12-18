@@ -71,7 +71,8 @@ func apply_toon() -> void:
 
 func _tune(file: String) -> void:
 	var look: ShaderMaterial = toons[file]
-	var kind: String = "toy" if file.get_file().get_slice("_", 0) in TOYS + MOBS.values() else "map"
+	# The toy icons get the same cartoon light and line as the toys.
+	var kind: String = "toy" if file.get_file().get_slice("_", 0) in TOYS + MOBS.values() or file.begins_with("ui/") else "map"
 	for key: String in looks[kind]:
 		var value: Variant = looks[kind][key]
 		look.set_shader_parameter(key, Color.html(value) if value is String else value)

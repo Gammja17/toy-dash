@@ -285,7 +285,28 @@ func shard(g: Gem, x: float, y: float, scale := 1.0) -> void:
 	put(str(g.style), x, y, (19 if g.v > .25 else 16) * scale)
 
 
+## Where each icon sits in the rendered toy icon sheet, 8 across.
+const ICON_CELLS := {0: 0, 1: 1, 2: 2, 3: 3, 5: 4, 7: 5, 8: 6, 9: 7, 10: 8, 11: 9, 12: 10, 13: 11, 14: 12,
+	"dash": 13, "skip": 14, "gold": 15, "sound": 16, "music": 17, "cup": 18, "chest": 19, "heart": 20, "score": 21}
+var icon_sheet: Texture2D
+
+
 func icon(k: Variant, x: float, y: float, color: String) -> void:
+	if ICON_CELLS.has(k):
+		if icon_sheet == null:
+			icon_sheet = load("res://art/ui/icons.webp")
+		var edge := icon_sheet.get_width() / 8.0
+		var cell: int = ICON_CELLS[k]
+		toon("ui/icons")
+		@warning_ignore("integer_division")
+		pen.part(icon_sheet, Rect2(cell % 8 * edge, cell / 8 * edge, edge, edge), x - 25, y - 25, 50, 50)
+		pen.shader(RID())
+		return
+	pixel_icon(k, x, y, color)
+
+
+## The old pixel drawing, kept for any icon the toy sheet lacks.
+func pixel_icon(k: Variant, x: float, y: float, color: String) -> void:
 	var key := "icon%s%s" % [k, color]
 	if not stamps.has(key):
 		var out := Pen.Stamp.new()
@@ -395,7 +416,98 @@ func board_floor() -> void:
 		pen.alpha = k
 		draw_map(field)
 		pen.restore()
+	floor_dress(field if k > .5 else from)
 	draw_rail()
+
+
+## Each floor's light board squares, ground marks and drifting cloud shadows.
+## Tints per map: board square, ground mark, its darker side, cloud shadow.
+const DRESS := [
+	["#ffffff12", "#5f9a3e", "#3f7a2c", "#1d3a1c14"],
+	["#ffffff14", "#c99a52", "#a87a3a", "#5a3a1814"],
+	["#ffffff16", "#ffffff", "#c9b6ec", "#5a4a9010"],
+	["#ffffff12", "#ffffff", "#5fb6c4", "#1a4a6014"],
+	["#ffffff12", "#5f9a6a", "#d98a4a", "#2a3a2014"],
+	["#ffffff0e", "#fff4c2", "#a99ae0", "#10103010"]]
+const SQUARE_W := 44.0
+const SQUARE_H := 39.0
+var dress_marks := {}
+
+
+## A fixed pseudo random value, so the dressing never touches the game's own random numbers.
+func _hash(n: float) -> float:
+	return fposmod(sin(n * 127.1 + 311.7) * 43758.5453, 1.0)
+
+
+func _floor_shape() -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for e in edges:
+		points.append(Vector2(e.x, e.y))
+	return points
+
+
+func _ground_marks(f: int) -> Array:
+	if dress_marks.has(f):
+		return dress_marks[f]
+	var list := []
+	for i in 26:
+		var x := 50 + _hash(i * 3.1 + f) * 320
+		var y := 150 + _hash(i * 7.7 + f * 2) * 500
+		# The middle stays clear, where the fight happens.
+		if absf(x - 210) < 70 and absf(y - 400) < 110:
+			continue
+		list.append([x, y, _hash(i * 1.9 + f * 5)])
+	dress_marks[f] = list
+	return list
+
+
+func floor_dress(f: int) -> void:
+	var tint: Array = DRESS[f]
+	var shape := _floor_shape()
+	var inside := func(x: float, y: float) -> bool: return shape.size() < 3 or Geometry2D.is_point_in_polygon(Vector2(x, y), shape)
+	# Board squares, like the printed board the arena stands on.
+	for col in 8:
+		for row in 14:
+			if (col + row) % 2:
+				continue
+			var x := 34 + col * SQUARE_W
+			var y := 128 + row * SQUARE_H
+			if inside.call(x + 2, y + 2) and inside.call(x + SQUARE_W - 2, y + 2) and inside.call(x + 2, y + SQUARE_H - 2) and inside.call(x + SQUARE_W - 2, y + SQUARE_H - 2):
+				pen.box(x, y, SQUARE_W, SQUARE_H, 0, tint[0])
+	# A few ground marks, never in a ring and never in the middle.
+	for o in _ground_marks(f):
+		if not inside.call(o[0], o[1]):
+			continue
+		var x: float = o[0]
+		var y: float = o[1]
+		var h: float = o[2]
+		match f:
+			0, 4:
+				# Grass tufts, now and then a flower.
+				for j in 3:
+					var a := (j - 1) * .5
+					pen.line(x + j * 4 - 4, y, x + j * 4 - 4 + sin(a) * 6, y - 7 + absf(j - 1) * 2, tint[2] if j != 1 else tint[1], 2.4)
+				if h > .7:
+					pen.disc(x + 7, y - 5, 2.6, "#fff4d6" if f == 0 else "#ffcf6a")
+			1:
+				pen.oval(x, y, 5 + h * 4, 3 + h * 2, tint[2])
+				pen.oval(x - 1, y - 1, 4 + h * 4, 2.4 + h * 2, tint[1])
+			2, 5:
+				var twinkle := .5 + .5 * sin(time * 2.2 + h * 9)
+				pen.save()
+				pen.alpha = .35 + .5 * twinkle
+				star(x, y, 3 + 2.5 * twinkle * h, 0, tint[1], tint[2])
+				pen.restore()
+			3:
+				var drift := fposmod(time * 6 + h * 40, 40)
+				pen.ring(x, y - drift * .6, 2.4 + h * 2, "#ffffffaa", 1.6)
+	# Cloud shadows drift slowly across the whole board.
+	for i in 2:
+		var span := 680.0
+		var cx := -130 + fposmod(time * (9 + i * 4) + i * 300, span)
+		var cy := 260 + i * 250
+		pen.oval(cx, cy, 120 - i * 20, 46 - i * 6, tint[3])
+		pen.oval(cx + 60, cy + 14, 76, 32, tint[3])
 
 
 ## Pillars, the pond and doors are objects, never part of a backdrop.
