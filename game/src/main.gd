@@ -83,7 +83,7 @@ func _go_back() -> void:
 		"pause": _resume()
 		"shop": _cancel_buy() if buying >= 0 else close_shop()
 		"board": close_board()
-		"ready", "lost", "daily", "feats": go_home()
+		"ready", "lost", "daily", "feats", "missions": go_home()
 		"home": get_tree().quit()
 
 
@@ -152,6 +152,7 @@ func paint() -> void:
 		"ready": ready_ui()
 		"daily": daily_ui()
 		"feats": feats_ui()
+		"missions": missions_ui()
 		"shop": shop_ui()
 		"board": board_ui()
 		"pause", "lost": camp_menu()
@@ -445,9 +446,30 @@ func _threat(e: Foe, hit: bool) -> void:
 		pen.text("!", x, y, 15, WHITE)
 
 
-## A small crown beside an elite's life bar: gold, blue for fast, purple for tough.
-const CROWN_INK := ["#ffd15c", "#4fc3ff", "#b07cff"]
+## Two red pulses at the edge of the screen as a boss flies into a rage. Time runs on as normal.
+func rage_glow() -> float:
+	var u := (ui_time - rage_at) / RAGE_GLOW
+	if u < 0 or u >= 1:
+		return 0.0
+	return (1 - u) * (.55 + .45 * absf(sin(u * PI * 2)))
 
+
+## A big crown in the elite's colour pops up over a newly arrived elite, then fades.
+func _crown_pop(e: Foe, bar_y: float) -> void:
+	var age := clock - e.born
+	if age < 0 or age >= CROWN_POP:
+		return
+	var grow := minf(1, age / .18)
+	pen.save()
+	pen.alpha = clampf((CROWN_POP - age) / .3, 0, 1)
+	pen.translate(e.x, bar_y - 20 - 12 * smooth(age / CROWN_POP))
+	var k := 2.4 * (grow + .25 * sin(grow * PI))
+	pen.scale(k, k)
+	_crown(0, 0, e.rank)
+	pen.restore()
+
+
+## A small crown beside an elite's life bar: gold, blue for fast, purple for tough (CROWN_INK).
 
 func _crown(x: float, y: float, rank := 0) -> void:
 	pen.poly([x - 9, y + 5, x - 9, y - 4, x - 4.5, y, x, y - 7, x + 4.5, y, x + 9, y - 4, x + 9, y + 5], "#5a3418")
@@ -598,6 +620,7 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		_life_bar(e, bar_x, bar_y, w)
 		if e.elite:
 			_crown(bar_x - 9, bar_y + 4, e.rank)
+			_crown_pop(e, bar_y)
 	if e.shell:
 		var mid := e.y - (e.r * .55 if MOBS.has(foe_sprite(e)) else 0.0)
 		pen.ring(e.x, mid, e.r + 10, "#4a2a78", 6)
@@ -890,7 +913,7 @@ func _fight(guide: Array[Seg]) -> void:
 	pen.restore()
 	if hp > 0 or flash > 0:
 		var last := .3 + .13 * sin(ui_time * 5) if hp == 1 else 0.0
-		vignette(maxf(last, pow(clampf(flash / HURT_TIME, 0, 1), .7)) * (.4 if drag else 1.0))
+		vignette(maxf(maxf(last, rage_glow()), pow(clampf(flash / HURT_TIME, 0, 1), .7)) * (.4 if drag else 1.0))
 	_hud(route)
 
 
@@ -904,6 +927,13 @@ func _hud(route: Array[Seg]) -> void:
 	pen.text("WAVE %02d" % wave, 203, 29, 20, RED if boss_wave(wave) else WHITE)
 	for i in 5:
 		pen.box(164 + i * 16, 46, 13, 3, 1.5, GOLD if i <= (wave - 1) % 5 else "#39534b")
+	# A small coin after the dashes when this stretch ends with the merchant.
+	if merchant_ahead(wave):
+		pen.save()
+		pen.translate(253, 47.5)
+		pen.scale(.32, .32)
+		icon("gold", 0, 0, GOLD)
+		pen.restore()
 	pen.text("%d G" % bank, 344, 31, 17, GOLD, "right")
 	down(360, 5, 59, 57)
 	for x in [377, 388]:

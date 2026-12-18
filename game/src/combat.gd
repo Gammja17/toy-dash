@@ -58,6 +58,10 @@ func start(kit := {}) -> void:
 	combo_sum = {}
 	crowns = []
 	sum_best = 0
+	run_elites = 0
+	run_buys = 0
+	run_missions = 0
+	elites_told = []
 	rerolls = REROLLS
 	earned = 0
 	run_time = 0
@@ -140,6 +144,7 @@ func next_wave() -> void:
 		note("%s 첫 웨이브 %d  +%d G" % [CAST[hero][0], HERO_GOAL, HERO_PRIZE])
 	items = items.filter(func(o: Item) -> bool: return o.wave + 1 >= room)
 	boss = boss_wave(room)
+	wave_from = clock
 	if not boss:
 		drop_king()
 	portals = []
@@ -305,6 +310,12 @@ func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
 			e.full *= 2
 			e.rank = (spawned / ELITE_EVERY) % 3
 			e.shell = e.rank == 2
+			e.born = clock
+			chime([1175, 1568], .07, .03)
+			# Veterans who have beaten plenty of elites know them already.
+			if life_elites < ELITE_TIPS_UNTIL and not elites_told.has(e.rank):
+				elites_told.append(e.rank)
+				note(ELITE_TIPS[e.rank][0], CROWN_INK[e.rank], ELITE_TIPS[e.rank][1], 2.2)
 	if type == 12:
 		var other := e.copy()
 		other.x = e.x - 99 if e.x > 210 else e.x + 99
@@ -401,6 +412,7 @@ func rest_now() -> void:
 	pay(15 if boss else 2)
 	if boss and not first:
 		chest_due = true
+		boss_took = clock - wave_from
 	# A wave cleared without a scratch pays a little extra.
 	if not wave_hurt and not first:
 		clean_waves += 1
@@ -440,10 +452,17 @@ func mission(kind: String, n: int, top := false) -> void:
 		if mission_got[i] >= m[2]:
 			mission_got[i] = m[2]
 			mission_paid[i] = true
+			run_missions += 1
 			bank += MISSION_GOLD
 			earned += MISSION_GOLD
-			note("오늘의 임무 완료  +%d G" % MISSION_GOLD, GOLD, "%s %d" % [m[1], m[2]], 1.6)
-			chime([659, 784, 1046], .06, .04)
+			if not mission_paid.has(false):
+				bank += MISSION_ALL
+				earned += MISSION_ALL
+				note("오늘의 임무 모두 완료  +%d G" % (MISSION_GOLD + MISSION_ALL), GOLD, "%s %d" % [m[1], m[2]], 2.0)
+				chime([523, 659, 784, 1046, 1318], .07, .05)
+			else:
+				note("오늘의 임무 완료  +%d G" % MISSION_GOLD, GOLD, "%s %d" % [m[1], m[2]], 1.6)
+				chime([659, 784, 1046], .06, .04)
 
 
 func pay(n: float) -> void:
@@ -723,12 +742,38 @@ func choose(chained := false) -> void:
 
 func open_chest() -> void:
 	chest_due = false
-	choices = [CHEST_GOLD, CHEST_HEART, CHEST_LEVEL]
+	choices = [CHEST_GOLD, MERCH_HEART, MERCH_LEVEL] if merchant_wave() else [CHEST_GOLD, CHEST_HEART, CHEST_LEVEL]
+	if merchant_wave():
+		chime([1319, 1047], .16, .05)
 	buttons = []
 	back = mode
 	mode = "pick"
 	reveal = ui_time
 	sample("reveal", .6, .9)
+
+
+func merchant_line() -> String:
+	return MERCH_LINES[(room / 10 - 1) % MERCH_LINES.size()]
+
+
+## Whether the five waves holding this one end with the merchant.
+static func merchant_ahead(n: int) -> bool:
+	@warning_ignore("integer_division")
+	var end := ((n - 1) / 5 + 1) * 5
+	return end >= 10 and end % 10 == 0
+
+
+func merchant_wave() -> bool:
+	return room >= 10 and room % 10 == 0
+
+
+## What a merchant's card costs, and whether it can be had now.
+func price(k: int) -> int:
+	return MERCH_HEART_COST if k == MERCH_HEART else MERCH_LEVEL_COST if k == MERCH_LEVEL else 0
+
+
+func can_buy(k: int) -> bool:
+	return bank >= price(k) and (k != MERCH_LEVEL or pool_now().size() > 0)
 
 
 func chest_gold() -> int:
@@ -740,6 +785,21 @@ func open_reward(k: int) -> void:
 	if k == CHEST_GOLD or k == CHEST_LEVEL and pool_now().is_empty():
 		pay(chest_gold())
 		note("골드 주머니  +%d G" % chest_gold())
+	elif k == MERCH_HEART:
+		run_buys += 1
+		life_buys += 1
+		bank -= MERCH_HEART_COST
+		cap += 1
+		hp = cap
+		hp_time = 2
+		note("큰 하트  ♥ %d / %d" % [hp, cap], "#ff8079", "-%d G" % MERCH_HEART_COST)
+	elif k == MERCH_LEVEL:
+		run_buys += 1
+		life_buys += 1
+		bank -= MERCH_LEVEL_COST
+		rank += 2
+		stock += 2
+		note("강화 두 번", ICE, "-%d G" % MERCH_LEVEL_COST)
 	elif k == CHEST_HEART:
 		if hp >= cap:
 			cap += 1
@@ -754,6 +814,9 @@ func open_reward(k: int) -> void:
 
 func take(k: int) -> void:
 	if mode != "pick" or not choices.has(k):
+		return
+	if k < 0 and not can_buy(k):
+		sample("metal_01", .1, .6)
 		return
 	if k < 0:
 		buttons = []
@@ -945,14 +1008,22 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	if e.shell:
 		e.shell = false
 		e.blink = .13
+		# Shake and particles stay as they were: both draw on the shared random numbers.
 		shake = 4
-		particles(e.x, e.y, "#c9a6ff", 12)
-		sample("metal_01", .14, .7)
+		var mid := e.y - e.r * .55
+		particles(e.x, mid, "#c9a6ff", 12)
+		act("ring", e.x, mid, {"col": CROWN_INK[2], "r": e.r * 3.2})
+		sample("metal_01", .16, .7)
+		chime([392, 330], .05, .035)
 		return
 	var before := e.h
 	e.h -= n
 	if not direct and e.h > 0:
 		sprite_effect(e.x, e.y, 1, e.r * 4)
+	# A gold-crowned elite rings like a piggy bank when it takes a hit and stands.
+	if e.elite and e.rank == 0 and e.h > 0:
+		act("ring", e.x, e.y - e.r * .55, {"col": CROWN_INK[0], "r": e.r * 2.0})
+		chime([1568, 2093], .04, .03)
 	if e.guard and e.h > 0 and ceili(before * 4.0 / e.full) > ceili(e.h * 4.0 / e.full):
 		e.volley = Timed.new(e.x, e.y)
 		e.volley.t = .45
@@ -979,6 +1050,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		return
 	if e.mini:
 		stun = .095
+	if dash and e.elite:
+		dash.crowned += 1
 	if dash and direct:
 		dash.kos += 1
 		if dash.ric:
@@ -1024,9 +1097,13 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	pay(10 if e.type == 4 else 2 if e.type == 3 else 1)
 	if e.elite:
 		life_elites += 1
+		run_elites += 1
 		mission("elites", 1)
 		pay(2)
 		add_score(100 * room)
+		# A ring in the crown's colour bursts from where it fell.
+		for k in [1.0, 1.7]:
+			act("ring", e.x, e.y - e.r * .55, {"col": CROWN_INK[e.rank], "r": e.r * 2.4 * k, "delay": (k - 1) * .12})
 		crowns.append({"x": e.x, "y": e.y - e.r, "vx": 70.0 if e.x < 210 else -70.0, "vy": -330.0, "t": 0.0, "rank": e.rank})
 		chime([784, 1047, 1319], .045, .035)
 	if e.gold:
@@ -1144,6 +1221,7 @@ func _melee_step(e: Foe, moving: bool) -> void:
 ## The king loses his temper at half life. Two teeth join in and the slams begin once the warp is over.
 func _enrage(e: Foe) -> void:
 	e.rage = true
+	rage_at = ui_time
 	e.slam_wait = 2.2
 	note("태엽 왕이 화났다!", RED)
 	sample("creature_roar_01", .2, .8)
@@ -1156,6 +1234,7 @@ func _enrage(e: Foe) -> void:
 ## The toy box spits out two teeth beside it, and from now on every bomb comes with a second one.
 func _enrage_box(e: Foe) -> void:
 	e.rage = true
+	rage_at = ui_time
 	note("장난감 상자가 화났다!", RED)
 	sample("creature_roar_01", .2, .9)
 	shake = maxf(shake, 10)
@@ -1258,6 +1337,9 @@ func _patrol(e: Foe, dt: float) -> void:
 	e.x += dt * (side if k == 12 else (dx * forward - dy * side) / r)
 	e.y += dt * (0.0 if k == 12 else (dy * forward + dx * side) / r)
 	keep(e, 53 if e.guard else 42 if k == 6 else 0)
+	# A fast elite kicks up dust every few steps, so its speed reads at a glance.
+	if e.rank == 1 and floorf(clock * 5) != floorf((clock - dt / FAST_ELITE) * 5) and hypot(e.x - x, e.y - y) > .2:
+		act("dust", e.x - (e.x - x) / hypot(e.x - x, e.y - y) * e.r * .6, e.y + e.r * .35)
 	if k == 12 and e.twin:
 		var twin := e.twin
 		if twin.leader or twin.blink > 0 or twin.t <= .9 or twin.aim:
@@ -1818,6 +1900,13 @@ func _land() -> void:
 		wave.r = area()
 	collect()
 	finish_dash()
+	if dash.crowned >= 2:
+		life_sweeps += 1
+		feats_check()
+		pay(CROWN_SWEEP * dash.crowned)
+		note("왕관 %d개 쓸어 담기  +%d G" % [dash.crowned, CROWN_SWEEP * dash.crowned], GOLD, "", 1.4)
+		chime([784, 988, 1175, 1568], .05, .04)
+		buzz(40)
 	var n := dash.contacts
 	if n > 1:
 		pierce_sound(n)

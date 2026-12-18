@@ -32,7 +32,9 @@ const FEATS := [
 	["v10", "아슬아슬 10번", "dodges", 10, 50],
 	["e10", "왕관 사냥꾼", "elites", 10, 60],
 	["p1", "첫 궁합", "pairs", 1, 30],
-	["t5", "보물 상자 5번", "chests", 5, 60]]
+	["t5", "보물 상자 5번", "chests", 5, 60],
+	["s1", "왕관 쓸어 담기", "sweeps", 1, 60],
+	["m3", "상인 단골", "buys", 3, 60]]
 const DAILY_STARTS := [1, 3, 5, 7, 9, 11]
 const DAILY_WAVES := 5
 const DAILY_PRIZE := 100
@@ -98,6 +100,8 @@ func feat_value(kind: String) -> int:
 		"elites": return life_elites
 		"pairs": return best_pairs
 		"chests": return life_chests
+		"sweeps": return life_sweeps
+		"buys": return life_buys
 	return 0
 
 

@@ -21,7 +21,7 @@ const DEATH_TIME := 1.6
 const BASE_REACH := 900.0
 const SKIP_RANK := 4
 ## Dash trail looks: name, price. Only the picture changes.
-const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150], ["비눗방울", 170], ["스프링클", 200]]
+const TRAILS := [["기본", 0], ["박하", 60], ["솜사탕", 80], ["불꽃", 100], ["별가루", 120], ["무지개", 150], ["비눗방울", 170], ["스프링클", 200], ["하트", 220], ["나뭇잎", 240]]
 const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
 const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 
@@ -141,12 +141,14 @@ class Foe extends Pt:
 	## A golden wind-up teeth runs from the player and slips away when this runs out.
 	var gold := false
 	var flee := 0.0
-	## A crowned elite: twice the life, three times the gold.
+	## A crowned elite: twice the life and 2 G more when it falls.
 	var elite := false
 	## Which elite: 0 gold crown, 1 fast (blue crown, walks half again as fast),
 	## 2 tough (purple crown, a shell that shrugs off the first hit).
 	var rank := 0
 	var shell := false
+	## When an elite arrived, for the crown that pops up over it.
+	var born := -9.0
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
@@ -279,6 +281,8 @@ class Dash:
 	var path: Array[Seg] = []
 	var hit := {}
 	var kos := 0
+	## Crowned elites knocked out on this dash, of any kind.
+	var crowned := 0
 	var ric := false
 	var bank_kill := false
 	var steps := 0
@@ -386,14 +390,20 @@ var life_kills := 0
 var life_bosses := 0
 var life_dodges := 0
 var life_elites := 0
+## Dashes that took two or more elites, and things bought from the merchant, over all runs.
+var life_sweeps := 0
+var life_buys := 0
 ## Today's three missions: which day, how far each has got, and which have paid.
 var mission_day := 0
 var mission_got: Array = [0, 0, 0]
 var mission_paid: Array = [false, false, false]
 ## id, short name, goal. Combo and wave count the best reached, the rest add up over the day.
-const MISSIONS := [["kills", "처치", 120], ["elites", "엘리트", 3], ["combo", "콤보", 8], ["wave", "웨이브", 10],
-	["dodges", "회피", 3], ["chests", "상자", 2], ["bosses", "보스", 1]]
+const MISSIONS := [["kills", "처치", 120, "적 120마리 쓰러뜨리기"], ["elites", "엘리트", 3, "왕관 쓴 엘리트 3마리"],
+	["combo", "콤보", 8, "한 번에 8콤보"], ["wave", "웨이브", 10, "웨이브 10까지 가기"],
+	["dodges", "회피", 3, "아슬아슬 피하기 3번"], ["chests", "상자", 2, "보물 상자 2번 열기"], ["bosses", "보스", 1, "보스 쓰러뜨리기"]]
 const MISSION_GOLD := 20
+## Finishing all three on one day pays this on top.
+const MISSION_ALL := 30
 var life_chests := 0
 ## The most augment pairs held at once in any run.
 var best_pairs := 0
@@ -404,6 +414,14 @@ const HERO_PRIZE := 30
 ## From this wave, every eighth ordinary enemy wears a crown.
 const ELITE_FROM := 8
 const FAST_ELITE := 1.5
+const CROWN_POP := 1.1
+const CROWN_INK := ["#ffd15c", "#4fc3ff", "#b07cff"]
+## Elite tips stop once this many elites have fallen across all runs.
+const ELITE_TIPS_UNTIL := 30
+## What each elite does, told the first time it shows up in a run.
+const ELITE_TIPS := [["금관 엘리트", "체력 두 배, 골드 더"], ["파란 왕관", "빨리 걸어요"], ["보라 왕관", "껍질이 첫 타격을 막아요"]]
+## Two or more elites on one dash pay this much gold each.
+const CROWN_SWEEP := 6
 const ELITE_EVERY := 8
 var spawned := 0
 var best_combo := 0
@@ -441,6 +459,9 @@ var stock := 0
 var back := "play"
 var first := true
 var boss := false
+## When this wave began on the field clock, and how long the last boss wave took.
+var wave_from := 0.0
+var boss_took := 0.0
 var spawn_left := 0
 var spawn_count := 0
 var spawn_timer := 0.0
@@ -499,6 +520,13 @@ var combo_sum: Dictionary = {}
 var crowns: Array = []
 ## The most one combo earned this run.
 var sum_best := 0
+## This run's crowned elites and merchant buys, for the result screen.
+var run_elites := 0
+var run_buys := 0
+## Today's missions finished during this run.
+var run_missions := 0
+## Elite kinds already explained in this run.
+var elites_told: Array = []
 ## The best score before this run, so the result screen can tell a new record.
 var high_before := 0
 var cheered := false
@@ -524,9 +552,20 @@ var chest_due := false
 const CHEST_GOLD := -1
 const CHEST_HEART := -2
 const CHEST_LEVEL := -3
+## After every tenth wave's boss a wandering merchant comes instead of the chest.
+## The gold pouch is still free; a big heart or two augments cost gold from the bank.
+const MERCH_HEART := -4
+const MERCH_LEVEL := -5
+const MERCH_HEART_COST := 60
+const MERCH_LEVEL_COST := 80
+## What the merchant says, one per visit in turn.
+const MERCH_LINES := ["좋은 물건 있어요!", "보스를 이겼다고요? 대단해요!", "골드는 챙겼죠?", "오늘은 특별히 반짝여요", "또 만났네요!"]
 var land: Dictionary = {}
 var msg: Dictionary = {}
 var flash := 0.0
+## When a boss last flew into a rage, for a short red pulse at the screen's edge.
+var rage_at := -9.0
+const RAGE_GLOW := 1.2
 var shake := 0.0
 var zoom := 0.0
 var finale: Dictionary = {}
@@ -703,6 +742,8 @@ func load_save() -> void:
 		life_bosses = whole(v.stats.get("bosses"))
 		life_dodges = whole(v.stats.get("dodges"))
 		life_elites = whole(v.stats.get("elites"))
+		life_sweeps = whole(v.stats.get("sweeps"))
+		life_buys = whole(v.stats.get("buys"))
 		life_chests = whole(v.stats.get("chests"))
 		best_pairs = whole(v.stats.get("pairs"))
 		best_combo = whole(v.stats.get("combo"))
@@ -769,7 +810,7 @@ func save() -> void:
 	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
 	if gear_aug >= 0:
 		data.aug = gear_aug
-	data.stats = {"kills": life_kills, "bosses": life_bosses, "dodges": life_dodges, "elites": life_elites, "chests": life_chests, "pairs": best_pairs, "combo": best_combo, "dailies": daily_wins}
+	data.stats = {"kills": life_kills, "bosses": life_bosses, "dodges": life_dodges, "elites": life_elites, "sweeps": life_sweeps, "buys": life_buys, "chests": life_chests, "pairs": best_pairs, "combo": best_combo, "dailies": daily_wins}
 	data.feats = feats_paid
 	data.trails = trails_owned
 	data.trail = trail_style

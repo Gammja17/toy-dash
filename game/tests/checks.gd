@@ -185,6 +185,7 @@ func _ready() -> void:
 	g.harm(crowned[0], crowned[0].h, g.p)
 	expect("and pays more", g.bank >= cash4 + 3)
 	expect("and its crown flies off", g.crowns.size() == 1)
+	expect("with rings in the crown's colour", g.acts.filter(func(o): return o.kind == "ring" and o.col == g.CROWN_INK[crowned[0].rank]).size() >= 2)
 	g.tick_chain(1.0)
 	expect("then is gone", g.crowns.is_empty())
 	g.foes.clear()
@@ -194,13 +195,58 @@ func _ready() -> void:
 	for o in g.foes:
 		if o.elite:
 			ranks.append(o.rank)
+	expect("an elite notes when it arrived, for its crown pop", g.foes.filter(func(o): return o.elite).all(func(o): return o.born == g.clock))
+	expect("each elite kind is explained once a run", g.elites_told.size() == 3 and g.elites_told.has(0) and g.elites_told.has(1) and g.elites_told.has(2))
 	expect("elites come in three kinds", ranks.size() == 3 and ranks.has(0) and ranks.has(1) and ranks.has(2))
+	var told_life: int = g.life_elites
+	g.life_elites = g.ELITE_TIPS_UNTIL
+	g.elites_told = []
+	g.enemy(1, 210, 300, 5)
+	for i in 23:
+		g.enemy(1, 100 + (i % 8) * 25, 300, 5)
+	expect("veterans are not told about elites again", g.elites_told.is_empty())
+	g.life_elites = told_life
+	var runner = g.foes.filter(func(o): return o.rank == 1 and o.elite)[0]
+	runner.x = 210
+	runner.y = 200
+	g.acts.clear()
+	for i in 30:
+		g.clock += 1.0 / 60
+		g._patrol(runner, 1.0 / 60)
+	expect("a fast elite kicks up dust as it walks", g.acts.filter(func(o): return o.kind == "dust").size() >= 2)
+	var piggy = g.foes.filter(func(o): return o.rank == 0 and o.elite)[0]
+	g.acts.clear()
+	piggy.h = 3
+	g.harm(piggy, 1, Core.Pt.new(piggy.x, piggy.y + 60))
+	expect("a gold elite rings gold when hit and still standing", piggy.h == 2 and g.acts.any(func(o): return o.kind == "ring" and o.col == g.CROWN_INK[0]))
 	var tough = g.foes.filter(func(o): return o.elite and o.rank == 2)[0]
 	var tough_h: int = tough.h
 	g.harm(tough, 1, Core.Pt.new(tough.x, tough.y + 60))
 	expect("a tough elite's shell takes the first hit", tough.h == tough_h and not tough.shell)
+	expect("and breaks with a purple ring", g.acts.any(func(o): return o.kind == "ring" and o.col == g.CROWN_INK[2]))
 	g.harm(tough, 1, Core.Pt.new(tough.x, tough.y + 60))
 	expect("then it gets hurt", tough.h == tough_h - 1)
+	g.foes.clear()
+	g.spawned = 0
+	for i in 16:
+		g.enemy(1, 100 + (i % 8) * 25, 300, 5)
+	var pair: Array = g.foes.filter(func(o): return o.elite)
+	for o in pair:
+		o.shell = false
+	g.dash = Core.Dash.new()
+	for o in pair:
+		g.harm(o, o.h, Core.Pt.new(o.x, o.y + 60))
+	var cash6: int = g.bank
+	var buzz6: int = g.buzzes
+	var loud: bool = g.sound
+	g.sound = true
+	expect("two elites on one dash are counted", g.dash.crowned == 2)
+	expect("the run counts its elites", g.run_elites >= 2)
+	g._land()
+	g.sound = loud
+	expect("a sweep gives the phone a short buzz", g.buzzes > buzz6)
+	expect("and pay a sweep bonus", g.bank >= cash6 + 2 * g.CROWN_SWEEP and g.dash == null)
+	expect("a sweep counts towards its achievement", g.life_sweeps == 1 and g.feat_value("sweeps") == 1)
 	g.foes.clear()
 	g.combo = {}
 	g.combo_sum = {}
@@ -275,12 +321,31 @@ func _ready() -> void:
 	g.missions_today()
 	var slot: int = picks.find(1)
 	var cash5: int = g.bank
+	var done5: int = g.run_missions
 	for i in 4:
 		g.mission("elites", 1)
+	expect("the pause screen lists today's missions", g.mission_line().begins_with("오늘의 임무") and g.mission_line().count("/") + g.mission_line().count("완료") >= 3)
+	expect("the run counts finished missions", g.run_missions == done5 + 1)
 	expect("a mission pays once when done", g.mission_paid[slot] and g.mission_got[slot] == 3 and g.bank == cash5 + g.MISSION_GOLD)
+	var cash7: int = g.bank
+	g.mission_paid = [true, true, true]
+	g.mission_paid[slot] = false
+	g.mission_got[slot] = 0
+	for i in 3:
+		g.mission("elites", 1)
+	expect("finishing all three missions pays a bonus", not g.mission_paid.has(false) and g.bank == cash7 + g.MISSION_GOLD + g.MISSION_ALL)
 	g.day_now = func() -> int: return mday + 1
 	g.missions_today()
+	g.go_home()
+	g.open_missions()
+	expect("the mission window opens and closes", g.mode == "missions")
+	g.go_home()
 	expect("a new day brings fresh missions", not g.mission_paid.has(true) and g.mission_got == [0, 0, 0])
+	g.rage_at = g.ui_time
+	var glow0: float = g.rage_glow()
+	g.rage_at = g.ui_time - g.RAGE_GLOW
+	expect("a raging boss flashes the screen edge, then stops", glow0 > .4 and g.rage_glow() == 0.0)
+	g.rage_at = -9.0
 	expect("the pause screen sums up the run", "무사 통과 4" in g.run_line() and not "회피" in g.run_line())
 	drop(g)
 	g = fresh()
@@ -290,6 +355,7 @@ func _ready() -> void:
 	g.next_wave()
 	g.rest_now()
 	g.frame(.016)
+	expect("the boss fight is timed", g.boss_took >= 0.0 and g.wave_from <= g.clock)
 	expect("a beaten boss leaves three chests", g.mode == "pick" and g.choices == [g.CHEST_GOLD, g.CHEST_HEART, g.CHEST_LEVEL])
 	var cash2: int = g.bank
 	g.take(g.CHEST_GOLD)
@@ -300,6 +366,31 @@ func _ready() -> void:
 	var stock0: int = g.stock
 	g.open_reward(g.CHEST_LEVEL)
 	expect("the level chest gives one more augment", g.stock == stock0 + 1)
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 9
+	g.next_wave()
+	g.rest_now()
+	g.frame(.016)
+	expect("the wave bar shows the merchant ahead", g.merchant_ahead(6) and g.merchant_ahead(10) and not g.merchant_ahead(5) and not g.merchant_ahead(11) and g.merchant_ahead(16) and not g.merchant_ahead(3))
+	expect("wave 10's boss brings the merchant", g.mode == "pick" and g.choices == [g.CHEST_GOLD, g.MERCH_HEART, g.MERCH_LEVEL])
+	g.bank = 50
+	g.take(g.MERCH_HEART)
+	expect("the merchant will not sell without the gold", g.mode == "pick" and g.bank == 50)
+	g.bank = 200
+	g.missions_today()
+	g.mission_paid = [true, true, true]
+	var cap8: int = g.cap
+	g.take(g.MERCH_HEART)
+	expect("a big heart costs gold and fills every heart", g.mode != "pick" or g.choices[0] >= 0)
+	expect("and grows the bar", g.bank == 200 - g.MERCH_HEART_COST and g.cap == cap8 + 1 and g.hp == g.cap)
+	var stock8: int = g.stock
+	g.bank = 200
+	g.open_reward(g.MERCH_LEVEL)
+	expect("two augments for gold", g.stock == stock8 + 2 and g.bank == 200 - g.MERCH_LEVEL_COST)
+	expect("and the run counts both buys", g.run_buys == 2 and g.feat_value("buys") == 2)
 	drop(g)
 	g = fresh()
 	g.start({})
@@ -385,6 +476,8 @@ func _ready() -> void:
 	drop(g)
 	g = fresh()
 	g.life_kills = 40
+	g.life_sweeps = 0
+	g.life_buys = 0
 	g.best_combo = 1
 	g.best = 1
 	g.feats_paid = []
@@ -530,6 +623,8 @@ func _ready() -> void:
 	g.life_dodges = 3
 	g.hero_best[2] = 14
 	g.life_elites = 4
+	g.life_sweeps = 2
+	g.life_buys = 2
 	g.life_chests = 2
 	g.best_pairs = 1
 	g.mission_day = 777
@@ -538,7 +633,7 @@ func _ready() -> void:
 	g.save()
 	drop(g)
 	g = fresh()
-	expect("counts and paid achievements survive a restart", g.life_kills == 1 and g.life_dodges == 3 and g.hero_best[2] == 14 and g.life_elites == 4 and g.life_chests == 2 and g.best_pairs == 1 and g.mission_day == 777 and g.mission_got == [2, 0, 1] and g.mission_paid == [false, false, true] and g.feats_paid == ["w5"] and g.feats_ready() == 2)
+	expect("counts and paid achievements survive a restart", g.life_kills == 1 and g.life_dodges == 3 and g.hero_best[2] == 14 and g.life_elites == 4 and g.life_sweeps == 2 and g.life_buys == 2 and g.life_chests == 2 and g.best_pairs == 1 and g.mission_day == 777 and g.mission_got == [2, 0, 1] and g.mission_paid == [false, false, true] and g.feats_paid == ["w5"] and g.feats_ready() == 3)
 	drop(g)
 	put(SAVE, "{\"stats\":{\"kills\":-3,\"combo\":\"x\"},\"feats\":[5,null,\"w5\",\"w5\"]}")
 	g = fresh()
@@ -559,12 +654,13 @@ func _ready() -> void:
 	g.pick_trail(0)
 	drop(g)
 	g = fresh()
+	expect("ten trails to choose from", g.TRAILS.size() == 10 and g.TRAILS[9][0] == "나뭇잎")
 	expect("trails survive a restart", g.trails_owned == [0, 2] and g.trail_style == 0 and g.bank == 20)
 	drop(g)
-	put(SAVE, "{\"trails\":[9,\"x\",3],\"trail\":5}")
+	put(SAVE, "{\"trails\":[12,\"x\",3],\"trail\":5}")
 	g = fresh()
 	expect("unknown or unowned trails are dropped", g.trails_owned == [0, 3] and g.trail_style == 0)
-	expect("eight tail styles fit the shop", g.TRAILS.size() == 8 and g.trail_ink(6, 0, "#fff")[0] != g.trail_ink(7, 0, "#fff")[0])
+	expect("ten tail styles fit the shop", g.TRAILS.size() == 10 and g.trail_ink(8, 0, "#fff")[0] != g.trail_ink(9, 0, "#fff")[0])
 	drop(g)
 	clear()
 	put(BOARD, "{\"name\":5,\"runs\":[{\"score\":10,\"hero\":77},{\"score\":\"x\"},3,{\"name\":\"가나다라마바사아자차\",\"score\":50,\"wave\":2,\"hero\":1}]}")
