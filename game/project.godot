@@ -43,6 +43,7 @@ renderer/rendering_method="mobile"
 anti_aliasing/quality/msaa_2d=2
 textures/canvas_textures/default_texture_filter=1
 textures/vram_compression/import_etc2_astc=true
+textures/webp_compression/compression_method=6
 environment/defaults/default_clear_color=Color(0.063, 0.11, 0.098, 1)
 
 [importer_defaults]

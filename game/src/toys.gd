@@ -21,10 +21,13 @@ const MOBS := {"sword": "teeth", "archer": "card", "heavy": "monkey", "boss_mage
 	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king", "king_card": "card_king"}
 ## Tall bosses are shot in a wider cell with their feet lower. [cell size against the others, foot below the middle]
 const TALL := {"card_king": [1.3, .3]}
-## Cells of an enemy sheet, 8 across: 12 idle, 8 warning, 12 attacking, 12 falling over.
+## Cells of an enemy sheet, 8 across: 12 idle, 8 warning, 12 attacking, 12 falling over, 8 walking.
 const WARN := 12
 const STRIKE := 20
 const DROP := 32
+const WALK := 44
+## The walk loop shows this long after the enemy last stepped, so a short stop does not flicker.
+const WALK_HOLD := .2
 ## A cell is 5 units wide. This many pixels for each pixel of the enemy's radius, feet a quarter below the middle.
 const MOB_SCALE := 5.2
 const MOB_FOOT := .25
@@ -184,7 +187,28 @@ func mob_cell(e: Foe, wind: float) -> int:
 	var since := time - e.struck
 	if since >= 0 and since < .74:
 		return STRIKE + mini(11, int(since * 16))
+	if walking(e):
+		# Each enemy starts its steps at its own point of the loop, so a crowd does not march in step.
+		return WALK + posmod(int(e.stride * 8) + hash(e.get_instance_id()), 8)
 	return IDLE + int((time + e.full * .37 + e.side * .2) * 8) % 12
+
+
+## An enemy walks while its stride grows and it really goes somewhere. The note lives on the enemy as a
+## picture-only meta value [stride, x, y, when it last stepped], so the rules never see it.
+func walking(e: Foe) -> bool:
+	if e.dazed > 0:
+		return false
+	if not e.has_meta("walk"):
+		e.set_meta("walk", [e.stride, e.x, e.y, -9.0])
+	var m: Array = e.get_meta("walk")
+	if e.stride != m[0]:
+		if absf(e.x - m[1]) + absf(e.y - m[2]) > .01:
+			m[3] = time
+		m[0] = e.stride
+		m[1] = e.x
+		m[2] = e.y
+	var gap: float = time - m[3]
+	return gap >= 0 and gap < WALK_HOLD
 
 
 ## Which picture the hero shows in a fight.

@@ -218,7 +218,7 @@ func ward(e: Foe) -> Foe:
 func vulnerable(e: Foe, source: Pt) -> bool:
 	if e.type == 13:
 		return false
-	if not shield(e):
+	if not shield(e) or breaking:
 		return true
 	var dx := source.x - e.x
 	var dy := source.y - e.y
@@ -228,7 +228,7 @@ func vulnerable(e: Foe, source: Pt) -> bool:
 
 func direct_damage(e: Foe, s: Seg) -> int:
 	var weak := (s.a.x - e.x) * cos(e.angle) + (s.a.y - e.y) * sin(e.angle) < 0
-	return base_damage() + (s.banks if power() == 2 else 0) + (levels[12] if weak else 0) + (2 if e.type == 4 and s.ric else 0)
+	return base_damage() + combo_bonus() + (s.banks if power() == 2 else 0) + (levels[12] if weak else 0) + (2 if e.type == 4 and s.ric else 0)
 
 
 ## The pull of the finger as the first step of a dash, or null when it is too short.

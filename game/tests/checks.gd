@@ -667,6 +667,202 @@ func _ready() -> void:
 	g = fresh()
 	expect("bad rows are dropped", g.board_list().size() == 1 and g.board_list()[0].name == "가나다라마바사아")
 	drop(g)
+	_balance()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
+
+
+func _seg(ax: float, ay: float, bx: float, by: float, kind := "", foe: Core.Foe = null) -> Core.Seg:
+	var s := Core.Seg.new()
+	s.a = Core.Pt.new(ax, ay)
+	s.b = Core.Pt.new(bx, by)
+	s.d = Core.hypot(bx - ax, by - ay)
+	s.kind = kind
+	s.foe = foe
+	return s
+
+
+func _foe(g: Node2D, x: float, y: float, h: int, type := 1) -> Core.Foe:
+	g.enemy(type, x, y, 5)
+	var e: Core.Foe = g.foes[-1]
+	e.h = h
+	e.full = h
+	e.elite = false
+	e.shell = false
+	return e
+
+
+## Wave strength, the toned down fire and stars, and the seven newer augments.
+func _balance() -> void:
+	clear()
+	put(SAVE, "{\"aug\":21,\"bank\":7}")
+	var g := fresh()
+	expect("a newer augment in an old save slot still loads", g.gear_aug == 21 and g.bank == 7)
+	drop(g)
+	put(SAVE, "{\"aug\":14}")
+	g = fresh()
+	expect("an old saved augment keeps its meaning", g.gear_aug == 14 and g.AUGMENTS[14] == "불길")
+	drop(g)
+	clear()
+	g = fresh()
+	g.start({})
+	g.first = false
+	var cards := true
+	for k in g.LIMIT.size():
+		for l in g.LIMIT[k]:
+			g.levels[k] = l
+			var stats: Array = g._aug_stats(k)
+			cards = cards and stats.size() > 0 and stats.all(func(s: Array) -> bool: return s[2] != "" and (l == 0 or s[1] != "" or s[0] in ["불길", "피해", "같은 적", "하트", "회복"]))
+			cards = cards and g.AUG_LINES.has(k) and g.ICON_CELLS.has(k) and g.aug_ink(k).begins_with("#") and g.AUGMENTS[k] != ""
+		g.levels[k] = 0
+	expect("every augment has a name, a line, an icon and real numbers on its card", cards)
+	expect("seven new augments sit at the end", g.LIMIT.size() == 22 and g.AUGMENTS.size() == 22 and g.AUGMENTS[15] == "연쇄 번개" and g.AUGMENTS[21] == "생명 수확")
+	# The curve
+	var at := func(n: int) -> Array:
+		g.room = n
+		return [g.foe_life(1), g.pace(), g.fury(), g.elite_every(), g.crowd_cap(), g.boss_life(), g.big_life()]
+	var w3: Array = at.call(3)
+	var w12: Array = at.call(12)
+	var w22: Array = at.call(22)
+	var w32: Array = at.call(32)
+	expect("the first waves stay friendly", w3[0] == 1 and w3[1] == 1.0 and w3[2] == 1.0 and w3[4] == 8)
+	expect("enemy life climbs band by band", w3[0] < w12[0] and w12[0] < w22[0] and w22[0] < w32[0])
+	expect("enemies walk faster and attack sooner late on", w32[1] > w22[1] and w22[1] > w12[1] and w32[2] < w22[2] and w22[2] < w12[2])
+	expect("crowns come more often and the field holds more", w12[3] == 8 and w32[3] < w22[3] and w32[4] > w12[4])
+	expect("bosses and big ones get tougher", w32[5] > w22[5] and w22[5] > w12[5] and w32[6] > w12[6])
+	g.room = 16
+	expect("a new band says what got harder", g.band_line() != "" and g.BANDS.has(13) and g.BANDS.has(31))
+	g.room = 12
+	# Fire burns each enemy once per pass, not on the dash's own hits, and overlaps do not stack
+	g.foes.clear()
+	g.levels[14] = 1
+	var e := _foe(g, 210, 300, 10)
+	var f1 := Core.Fire.new()
+	f1.segs = [_seg(100, 300, 320, 300)]
+	var f2 := Core.Fire.new()
+	f2.segs = [_seg(100, 310, 320, 310)]
+	g.fires.clear()
+	g.fires.append_array([f1, f2])
+	g.time = 5.0
+	g._step_puzzles(.016)
+	g._step_puzzles(.016)
+	expect("two burning paths on one enemy burn once", e.h == 9)
+	g.time += g.FIRE_GAP + .05
+	g._step_puzzles(.016)
+	expect("the second path burns it after the gap", e.h == 8)
+	var f3 := Core.Fire.new()
+	f3.segs = [_seg(100, 300, 320, 300)]
+	f3.hit = {e: true}
+	g.fires.clear()
+	g.fires.append(f3)
+	g.time += 2
+	g._step_puzzles(.016)
+	expect("a dash's own fire skips what the dash struck", e.h == 8)
+	g.fires.clear()
+	g.levels[14] = 0
+	# Stars: the start and wall bounces share one cap
+	g.levels[3] = 2
+	g.shots.clear()
+	g.dash = Core.Dash.new()
+	g.shoot()
+	for i in 3:
+		g.shoot(1, true)
+	expect("homing stars stop at twice their level per dash", g.shots.size() == 4)
+	g.shots.clear()
+	g.levels[3] = 0
+	g.levels[1] = 5
+	g.levels[9] = 4
+	expect("landing burst hits softer, mirror shots as before", g.star_damage() == 3 and g.mirror_damage() == 5)
+	g.levels[1] = 0
+	g.levels[9] = 0
+	# Chain lightning
+	g.foes.clear()
+	g.levels[15] = 2
+	var a := _foe(g, 210, 300, 1)
+	var b := _foe(g, 300, 300, 10)
+	var c := _foe(g, 380, 330, 10)
+	var far := _foe(g, 380, 600, 10)
+	g.dash = Core.Dash.new()
+	g.fx.clear()
+	g.bash(a, _seg(150, 300, 210, 300, "enemy", a))
+	var bolts: int = g.fx.filter(func(o) -> bool: return o.kind == "bolt").size()
+	expect("chain lightning jumps from a dash kill", a.h <= 0 and b.h == 10 - g.base_damage() and c.h == 10 - g.base_damage() and far.h == 10 and bolts == 2)
+	g.levels[15] = 0
+	# Fireworks
+	g.foes.clear()
+	g.levels[16] = 1
+	a = _foe(g, 210, 300, 1)
+	b = _foe(g, 260, 300, 10)
+	c = _foe(g, 380, 300, 10)
+	g.dash = Core.Dash.new()
+	g.bash(a, _seg(150, 300, 210, 300, "enemy", a))
+	expect("a dash kill bursts on its neighbours only", b.h == 10 - g.pop_damage() and c.h == 10)
+	g.levels[16] = 0
+	# Split shards
+	g.foes.clear()
+	g.levels[17] = 1
+	a = _foe(g, 210, 300, 10)
+	g.shots.clear()
+	g.dash = Core.Dash.new()
+	g._contact(_seg(150, 300, 210 - 40, 300, "enemy", a))
+	var shards: Array = g.shots.filter(func(o) -> bool: return o.own)
+	g._contact(_seg(150, 300, 210 - 40, 300, "enemy", a))
+	expect("the first hit splits off two shards, once a dash", shards.size() == 2 and g.shots.size() == 2 and g.dash.split)
+	g.shots.clear()
+	g.levels[17] = 0
+	# Shield break
+	g.foes.clear()
+	g.levels[19] = 1
+	var tough := _foe(g, 210, 300, 6)
+	tough.shell = true
+	g.harm(tough, 1, Core.Pt.new(210, 360))
+	expect("shield break goes through a shell", not tough.shell and tough.h == 5)
+	var claw := _foe(g, 210, 450, 6, 6)
+	claw.angle = PI / 2
+	g.dash = Core.Dash.new()
+	g.p = Core.Pt.new(210, 480)
+	var bounce := _seg(210, 560, 210, 480, "shield", claw)
+	bounce.ny = 1
+	g._bounce(bounce)
+	expect("shield break hurts through a shield it bounces off", claw.h == 5 and not g.breaking)
+	g.levels[19] = 0
+	g.harm(claw, 1, Core.Pt.new(210, 520))
+	expect("without it the shield still blocks", claw.h == 5)
+	# Combo engine
+	g.levels[20] = 1
+	g.combo = {"n": 12, "left": 1.0}
+	var two: int = g.combo_bonus()
+	g.combo = {"n": 30, "left": 1.0}
+	var capped: int = g.combo_bonus()
+	g.levels[20] = 2
+	var four: int = g.combo_bonus()
+	g.combo = {"n": 30, "left": 0.0}
+	expect("combo engine adds a point every five, up to its cap", two == 2 and capped == 2 and four == 4 and g.combo_bonus() == 0)
+	g.combo = {}
+	g.levels[20] = 0
+	# Reaping and greed
+	g.levels[21] = 1
+	g.hp = g.cap - 1
+	g.dash = Core.Dash.new()
+	g.dash.kos = 5
+	g._land()
+	expect("five kills on one dash give back a heart", g.hp == g.cap)
+	g.levels[21] = 0
+	g.run_kit = {}
+	var cap0: int = g.cap
+	g.mode = "play"
+	g.choose()
+	g.choices = [18]
+	g.mode = "pick"
+	g.stock = 1
+	g.take(18)
+	var bank0: int = g.bank
+	g.gold_part = 0
+	g.pay(10)
+	expect("greed costs a heart and pays more gold", g.cap == cap0 - 1 and g.hp <= g.cap and g.bank - bank0 == 16)
+	drop(g)
+	g = fresh()
+	g.start({"aug": 18})
+	expect("greed held from the start costs its heart too", g.cap == 4 and g.hp == 4)
+	drop(g)

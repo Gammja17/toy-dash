@@ -70,6 +70,14 @@ func impact(x: float, y: float, n: int, color: String) -> void:
 
 # Burning path
 
+## combat.gd burns an enemy whose circle touches the strip FIRE_EDGE either side of the path, for as long as the
+## trail lives. The floor draws exactly that strip, and every flame stands on the middle of it, no wider than it.
+const FIRE_EDGE := 5.0
+## Width of each flame model at scale 1, from VFX_추가.md, so a flame can be scaled to fit the strip.
+const FLAME_MESH := {"flame_s": 24.0, "flame_m": 36.0, "flame_l": 48.0}
+const FLAME_KINDS := ["flame_s", "flame_m", "flame_l"]
+
+
 ## Flames are tall, so a vertical path needs wider gaps than a flat one.
 func _plant_flames(trail: Fire) -> void:
 	trail.planted = true
@@ -79,24 +87,22 @@ func _plant_flames(trail: Fire) -> void:
 	for s in trail.segs:
 		total += s.d
 	var run := 0.0
-	var left := 5.0
+	var left := 3.0
 	for s in trail.segs:
-		while left < s.d and out.size() < 90:
+		while left < s.d and out.size() < 160:
 			var u := left / s.d
-			var dx := (s.b.x - s.a.x) / s.d
 			var dy := (s.b.y - s.a.y) / s.d
-			var off := (spot(k) - .5) * (9 + 9 * absf(dy))
-			var x := js_round(s.a.x + (s.b.x - s.a.x) * u - dy * off)
-			var y := js_round(s.a.y + (s.b.y - s.a.y) * u + dx * off)
+			var x := s.a.x + (s.b.x - s.a.x) * u
+			var y := s.a.y + (s.b.y - s.a.y) * u
 			var roll := spot(k + .31)
-			if not out.any(func(o: Dictionary) -> bool: return absf(o.x - x) < 8 and absf(o.y - y) < 8):
-				out.append({"x": x, "y": y, "size": 1 if roll < .26 else 2 if roll < .58 else 3 if roll < .86 else 4,
-					"style": int(spot(k + .57) * 3), "phase": spot(k + .73) * 8, "wait": .2 * (run + left) / total, "out": spot(k + .91) * .6})
+			if not out.any(func(o: Dictionary) -> bool: return absf(o.x - x) < 4 and absf(o.y - y) < 4):
+				out.append({"x": x, "y": y, "kind": FLAME_KINDS[int(spot(k + .57) * 3)], "wide": FIRE_EDGE * 2 * (.8 + .2 * roll),
+					"phase": spot(k + .73) * 8, "wait": .08 * (run + left) / maxf(1.0, total)})
 			k += 1
-			left += 10 + spot(k + .17) * 8 + 6 * absf(dy)
+			left += 6 + spot(k + .17) * 3 + 3 * absf(dy)
 		left -= s.d
 		run += s.d
-	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.y < b.y)
+	out.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return p.y < q.y)
 
 
 func draw_fire() -> void:
@@ -104,16 +110,31 @@ func draw_fire() -> void:
 		return
 	pen.save()
 	pen.alpha = .3 if drag else 1.0
+	# The burning floor first, for every trail, so flames of one trail never sit under the floor of another.
 	for trail in fires:
+		if trail.t <= 0:
+			continue
+		for pass_ in 3:
+			var r: float = [FIRE_EDGE, FIRE_EDGE - 1.2, FIRE_EDGE - 3.0][pass_]
+			var col: String = ["#d9542f", "#f58a3c", "#ffc857"][pass_]
+			for s in trail.segs:
+				if s.d > .5:
+					pen.line(s.a.x, s.a.y, s.b.x, s.b.y, col, r * 2)
+				else:
+					pen.disc(s.a.x, s.a.y, r, col)
+	for trail in fires:
+		if trail.t <= 0:
+			continue
 		if not trail.planted:
 			_plant_flames(trail)
 		var age := FIRE_LIFE - trail.t
 		for f in trail.flames:
-			# Flames grow and die by stepping through sizes.
-			var size := mini(f.size, mini(floori((age - f.wait) / .045), floori((trail.t - f.out) / .09)))
-			if size < 0:
+			# A flame pops up just after the floor and shrinks away in the trail's last moment, never after it.
+			var grow := clampf((age - f.wait) / .08, 0, 1) * clampf(trail.t / .12, 0, 1)
+			if grow <= 0:
 				continue
-			vfx(["flame_s", "flame_s", "flame_m", "flame_l", "flame_l"][mini(size, 4)], f.x, f.y + 5, time + f.phase / 12.0, 0, .75 + .1 * size)
+			var kind: String = f.kind
+			vfx(kind, f.x, f.y, time + f.phase / 12.0, 0, f.wide / FLAME_MESH[kind] * (.4 + .6 * grow))
 	pen.restore()
 
 

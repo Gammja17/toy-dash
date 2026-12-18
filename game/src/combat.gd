@@ -93,6 +93,9 @@ func start(kit := {}) -> void:
 		run_kit.mult = 1.5 if today.rule == "glass" else 1.3 if today.rule == "crowd" else 1.0
 		run_kit.dash = today.rule == "dash"
 		run_kit.gold = false
+	# Greed held from the start costs its hearts too.
+	cap = maxi(2, cap - greed())
+	hp = cap
 	drag = null
 	dash = null
 	punch_x = 0
@@ -202,6 +205,9 @@ func next_wave() -> void:
 		_golden()
 	if not first and not boss and INTRO.has(room) and KIND_TIPS.has(INTRO[room]):
 		note("새 적  " + KINDS[INTRO[room]][0], GOLD, KIND_TIPS[INTRO[room]], 2.6)
+	elif not first and not boss and band_line():
+		note("적이 강해져요", RED, band_line(), 2.6)
+		chime([392, 523, 392], .06, .04)
 	_daily_goal()
 	save()
 	feats_check()
@@ -243,15 +249,16 @@ func _special_spawn() -> int:
 	for wave in INTRO:
 		if wave <= room and INTRO[wave] != 12 and not active.has(INTRO[wave]):
 			allowed.append(INTRO[wave])
-	if allowed.is_empty() or active.size() >= (1 if room < 4 else 2 if room < 8 else 3):
+	if allowed.is_empty() or active.size() >= (1 if room < 4 else 2 if room < 8 else 3 if room < 16 else 4 if room < 24 else 5):
 		return 0
-	if active.is_empty() or rnd.call() < .4:
+	if active.is_empty() or rnd.call() < .4 + minf(.3, maxi(0, room - 10) * .015):
 		return allowed[int(rnd.call() * allowed.size())]
 	return 0
 
 
 func summon(type := 0) -> void:
-	var mini := not type and room % 5 == 3 and spawn_left == spawn_count - 1
+	# From wave 26 a second big one walks in half way through ordinary waves.
+	var mini := not type and (room % 5 == 3 and spawn_left == spawn_count - 1 or room >= 26 and not boss and spawn_left * 2 == spawn_count)
 	if not type:
 		spawn_left -= 1
 		var n: float = rnd.call()
@@ -284,11 +291,9 @@ func summon(type := 0) -> void:
 
 
 func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
-	var life: int = 10 + room / 5 * 4 if type == 4 else [0, 1, 1, 2, 0, 2, 1, 2, 1, 1][mini(type, 9)] + room / 9 + maxi(0, floori((room - 15) / 5.0))
-	if type >= 10:
-		life = 1
+	var life: int = boss_life() if type == 4 else foe_life(type)
 	if mini:
-		life = 6 + room / 5
+		life = big_life()
 	var e := Foe.new(x, y)
 	keep(e, 48 if type == 6 else 53 if type == 4 else 6)
 	e.type = type
@@ -298,17 +303,18 @@ func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
 	e.h = life
 	e.full = life
 	e.r = 32.0 if type == 4 or mini else 19.0
-	e.cd = KINDS[type][2] if KINDS.has(type) else [0, 2, 2.4, 3, 1.7][type] * maxf(.56, 1 - room * .018 + maxi(0, 5 - room) * .105)
+	e.cd = KINDS[type][2] * fury() if KINDS.has(type) else [0, 2, 2.4, 3, 1.7][type] * maxf(.56, 1 - room * .018 + maxi(0, 5 - room) * .105)
 	e.angle = atan2(p.y - e.y, p.x - e.x)
 	foes.append(e)
 	e.side = 1 if (foes.size() + room) % 2 else -1
 	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini:
 		spawned += 1
-		if spawned % ELITE_EVERY == 0:
+		var every := elite_every()
+		if spawned % every == 0:
 			e.elite = true
 			e.h *= 2
 			e.full *= 2
-			e.rank = (spawned / ELITE_EVERY) % 3
+			e.rank = (spawned / every) % 3
 			e.shell = e.rank == 2
 			e.born = clock
 			chime([1175, 1568], .07, .03)
@@ -338,8 +344,8 @@ func spawns(dt: float) -> void:
 		if spawn_timer <= 0 and count < 5 and foes.any(func(f: Foe) -> bool: return f.type == 4):
 			summon(1)
 			spawn_timer = 3.2
-	elif spawn_left and count < 8 and (spawn_timer <= 0 or not count):
-		for i in mini(spawn_left, mini(mini(4, 2 + room / 6), 8 - count)):
+	elif spawn_left and count < crowd_cap() and (spawn_timer <= 0 or not count):
+		for i in mini(spawn_left, mini(mini(4, 2 + room / 6), crowd_cap() - count)):
 			summon()
 		spawn_timer = maxf(.95, 1.95 - room * .07 + maxi(0, 5 - room) * .17)
 	for f in portals:
@@ -466,7 +472,7 @@ func mission(kind: String, n: int, top := false) -> void:
 
 
 func pay(n: float) -> void:
-	gold_part += n * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
+	gold_part += n * (1 + GREED_GOLD * greed()) * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0)
 	var coins := floori(gold_part)
 	gold_part -= coins
 	bank += coins
@@ -722,12 +728,13 @@ func choose(chained := false) -> void:
 		for i in [7, 5, 8]:
 			add.call(i)
 	elif rank - stock == 1:
-		for i in [14, 2, 3]:
+		for i in [16, 15, 14]:
 			add.call(i)
 	else:
 		if prior.size():
 			add.call(prior[int(rnd.call() * prior.size())])
-		add.call([8, 11, 12, 13, 14][int(rnd.call() * 5)])
+		var build := [8, 11, 12, 13, 14, 15, 16, 17, 19, 20]
+		add.call(build[int(rnd.call() * build.size())])
 	while pool.size() and choices.size() < 3:
 		add.call(pool[int(rnd.call() * pool.size())])
 	if choices.is_empty():
@@ -834,6 +841,10 @@ func take(k: int) -> void:
 	var part := refill / delay()
 	levels[k] += 1
 	stock -= 1
+	if k == 18:
+		cap = maxi(2, cap - 1)
+		hp = mini(hp, cap)
+		hp_time = 2
 	if not perks.has(k):
 		perks.append(k)
 	charges += slots() - last
@@ -855,9 +866,15 @@ func take(k: int) -> void:
 		choose(true)
 
 
-func shoot(n := -1) -> void:
+func shoot(n := -1, capped := false) -> void:
 	if n < 0:
 		n = levels[3]
+		capped = true
+	if capped and dash:
+		n = mini(n, star_cap() - dash.stars)
+		dash.stars += maxi(0, n)
+	if n <= 0:
+		return
 	var targets := foes.filter(func(e: Foe) -> bool: return e.h > 0)
 	if targets.is_empty():
 		return
@@ -1016,7 +1033,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		act("ring", e.x, mid, {"col": CROWN_INK[2], "r": e.r * 3.2})
 		sample("metal_01", .16, .7)
 		chime([392, 330], .05, .035)
-		return
+		if not levels[19]:
+			return
 	var before := e.h
 	e.h -= n
 	if not direct and e.h > 0:
@@ -1125,6 +1143,8 @@ func bash(e: Foe, s: Seg) -> void:
 			return
 		harm(e.twin, e.twin.h, s.a, true)
 	harm(e, damage, s.a, true)
+	if e.h <= 0:
+		_dash_kill(e)
 	if levels[11] and e.type != 4 and not shield(e) and e.type != 13:
 		var q := Pt.new(e.x, e.y)
 		for i in 12:
@@ -1179,7 +1199,66 @@ func finish_dash() -> void:
 	if levels[14]:
 		var o := Fire.new()
 		o.segs = d.history
+		# What this dash already struck does not burn on the same pass.
+		o.hit = d.hit.duplicate()
 		fires.append(o)
+
+
+## A dash kill sets off chain lightning and fireworks. What they knock out sets off nothing more.
+func _dash_kill(e: Foe) -> void:
+	if levels[16]:
+		var r: float = POP_R[levels[16]]
+		act("blast", e.x, e.y, {"r": r * .8})
+		act("ring", e.x, e.y, {"col": "#ffb35c", "r": r})
+		beep(150, 60, .2)
+		for o in foes:
+			if o != e and o.h > 0 and span(o, e) < r + o.r:
+				harm(o, pop_damage(), e)
+	if levels[15]:
+		var from: Foe = e
+		var done := {e: true}
+		for j in levels[15]:
+			var next: Foe = null
+			for o in foes:
+				if o.h > 0 and not done.has(o) and span(o, from) < ARC_REACH and (not next or span(o, from) < span(next, from)):
+					next = o
+			if not next:
+				break
+			done[next] = true
+			add_fx("bolt", from.x, from.y).to = Pt.new(next.x, next.y)
+			harm(next, base_damage(), from)
+			from = next
+		if done.size() > 1:
+			chime([1319, 1760, 2093].slice(0, done.size() - 1), .03, .03)
+
+
+func pop_damage() -> int:
+	return levels[16] + rank / 12
+
+
+func star_damage() -> int:
+	return (levels[1] + 1) / 2
+
+
+func mirror_damage() -> int:
+	return 1 + levels[9]
+
+
+## Homing stars one dash may send: the start and the wall bounces share this.
+func star_cap() -> int:
+	return 2 * levels[3]
+
+
+## Split shards fly out from the first enemy a dash strikes.
+func _split(e: Foe, seg: Seg) -> void:
+	dash.split = true
+	var a := atan2(seg.b.y - seg.a.y, seg.b.x - seg.a.x)
+	for j in 2 * levels[17]:
+		var turn: float = [.55, -.55, 1.1, -1.1][j]
+		var o := _shot(Pt.new(e.x + cos(a + turn) * (e.r + 14), e.y + sin(a + turn) * (e.r + 14)), a + turn, 520)
+		o.own = true
+	act("ring", e.x, e.y, {"col": "#9fe6ff", "r": e.r * 2.2})
+	chime([988, 1319], .03, .03)
 
 
 # Enemy behaviour
@@ -1333,13 +1412,15 @@ func _patrol(e: Foe, dt: float) -> void:
 	var side: float = e.side * STRAFE[k] * cos(e.stride * 1.65)
 	var x := e.x
 	var y := e.y
+	var raw := dt
+	dt *= pace()
 	if e.rank == 1:
 		dt *= FAST_ELITE
 	e.x += dt * (side if k == 12 else (dx * forward - dy * side) / r)
 	e.y += dt * (0.0 if k == 12 else (dy * forward + dx * side) / r)
 	keep(e, 53 if e.guard else 42 if k == 6 else 0)
 	# A fast elite kicks up dust every few steps, so its speed reads at a glance.
-	if e.rank == 1 and floorf(clock * 5) != floorf((clock - dt / FAST_ELITE) * 5) and hypot(e.x - x, e.y - y) > .2:
+	if e.rank == 1 and floorf(clock * 5) != floorf((clock - raw) * 5) and hypot(e.x - x, e.y - y) > .2:
 		act("dust", e.x - (e.x - x) / hypot(e.x - x, e.y - y) * e.r * .6, e.y + e.r * .35)
 	if k == 12 and e.twin:
 		var twin := e.twin
@@ -1643,11 +1724,13 @@ func _step_puzzles(dt: float) -> void:
 		if trail.t <= 0:
 			continue
 		for e in foes:
-			if e.h <= 0 or trail.hit.has(e):
+			# One burn at a time: overlapping paths do not stack on the same enemy.
+			if e.h <= 0 or trail.hit.has(e) or time - e.burnt < FIRE_GAP:
 				continue
 			for s in trail.segs:
 				if s.foe == e and s.kind == "enemy" or near(e, s.a, s.b, s.d) < e.r + 5:
 					trail.hit[e] = true
+					e.burnt = time
 					harm(e, 1, s.a)
 					break
 	fires = fires.filter(func(o: Fire) -> bool: return o.t > 0)
@@ -1837,6 +1920,8 @@ func _contact(seg: Seg) -> void:
 	dash.contacts += 1
 	bash(e, seg)
 	hero_hit(e)
+	if levels[17] and not dash.split:
+		_split(e, seg)
 	var dead := e.h <= 0
 	bump(e.x + seg.nx * e.r, e.y + seg.ny * e.r, seg.nx, seg.ny, dash.contacts, "kill" if dead else "enemy")
 	# A pinned rattle must never stack hit stops.
@@ -1853,6 +1938,12 @@ func _bounce(seg: Seg) -> void:
 	dash.ric = true
 	if seg.kind == "shield":
 		shake = 4
+		# Shield break: the blow goes through the shield it bounced off.
+		if levels[19] and seg.foe.h > 0:
+			breaking = true
+			harm(seg.foe, levels[19], Pt.new(p.x, p.y))
+			breaking = false
+			act("ring", seg.foe.x, seg.foe.y, {"col": "#ffd15c", "r": seg.foe.r * 2.4})
 		if not seg.pinned:
 			stun = .043
 		if seg.foe.type == 13:
@@ -1874,7 +1965,7 @@ func _bounce(seg: Seg) -> void:
 		kick(-seg.nx, -seg.ny, 3)
 		haptic(7)
 	if levels[3] and seg.wall:
-		shoot()
+		shoot(ceili(levels[3] / 2.0), true)
 	if power() == 6 and seg.wall and not dash.fired:
 		dash.fired = true
 		shoot(1)
@@ -1896,7 +1987,7 @@ func _land() -> void:
 		beep(170, 50, .23)
 		for e in foes:
 			if span(p, e) < area() + e.r:
-				harm(e, levels[1], p)
+				harm(e, star_damage(), p)
 		var wave := add_fx("ring", p.x, p.y)
 		wave.col = GOLD
 		wave.r = area()
@@ -1919,6 +2010,15 @@ func _land() -> void:
 		pierce = {"n": n, "gain": score - had, "left": .9}
 	if levels[10]:
 		phase = .2 + .15 * levels[10]
+	if levels[21] and dash.kos >= REAP_KILLS[levels[21]]:
+		act("ring", p.x, p.y - 30, {"col": "#ff8fa8", "r": 70.0})
+		if hp < cap:
+			hp += 1
+			hp_time = 2
+			note("생명 수확  ♥ +1", "#ff8079")
+		else:
+			add_score(50 * room)
+		chime([784, 1047], .05, .04)
 	sprite_effect(p.x, p.y + 12, 0, 72)
 	land = {"x": p.x, "y": p.y, "t": time, "count": n}
 	dash = null
@@ -2002,7 +2102,7 @@ func _step_shots(dt: float, moving: bool) -> void:
 			for e in foes:
 				if e.h > 0 and span(o, e) < e.r + 8:
 					o.dead = true
-					harm(e, 1 if o.magic else 1 + levels[9], Pt.new(o.x - o.vx * dt, o.y - o.vy * dt))
+					harm(e, 1 if o.magic else mirror_damage(), Pt.new(o.x - o.vx * dt, o.y - o.vy * dt))
 					impact(o.x, o.y, 2, GOLD)
 					break
 			continue

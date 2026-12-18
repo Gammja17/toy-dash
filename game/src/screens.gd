@@ -13,7 +13,11 @@ const AUG_LINES := {
 	0: "벽에 튕겨도 속도가 덜 줄어요", 1: "착지하면 주변 적에게 폭발 피해", 2: "몸이 커져 더 넓게 부딪혀요", 3: "돌진 시작과 벽 반사 때 유도탄 발사",
 	5: "거리는 짧아지지만 더 세게 쳐요", 7: "돌진을 더 많이, 더 빨리 채워요", 8: "비스듬한 방향으로 분신도 돌진해요", 9: "돌진에 닿은 탄환을 적에게 되돌려요",
 	10: "착지 직후 잠깐 공격을 받지 않아요", 11: "맞은 적이 밀려나 옆 적을 들이받아요", 12: "적의 등 뒤를 치면 피해가 늘어요", 13: "3명 처치나 반사 처치 때 충전이 더 차요",
-	14: "지나간 길이 불타 적에게 피해"}
+	14: "지나간 길이 불타 적에게 피해", 15: "돌진으로 처치하면 번개가 옆 적에게 튀어요", 16: "돌진으로 처치한 적이 펑 터져요",
+	17: "처음 맞힌 적에서 작은 조각이 갈라져 날아가요", 18: "하트 한 칸 대신 골드와 점수가 늘어요", 19: "방패에 튕겨도 피해를 주고 껍질을 뚫어요",
+	20: "콤보 5마다 돌진 피해 +1", 21: "한 번에 여럿 처치하면 하트 1칸 회복"}
+## Card colours for augments added after the art sheet's colour list.
+const NEW_INK := ["#a8d8ff", "#ffb35c", "#9fe6ff", "#ffd15c", "#ffc98a", "#ff93ad", "#ff8fa8"]
 
 var gear_picks := {}
 var gear_note := ""
@@ -315,8 +319,8 @@ func daily_ui() -> void:
 	pen.text("웨이브 %d부터 시작" % d.start, 87, 230, 15, "#d0e3d8", "left")
 	_daily_card(266, 84)
 	if d.rule == "augs":
-		icon(d.augs[0], 45, 308, ELEMENT[d.augs[0]])
-		icon(d.augs[1], 63, 308, ELEMENT[d.augs[1]])
+		icon(d.augs[0], 45, 308, aug_ink(d.augs[0]))
+		icon(d.augs[1], 63, 308, aug_ink(d.augs[1]))
 	else:
 		icon("dash" if d.rule in ["dash", "crowd", "quick"] else "gold" if d.rule == "rich" else "score", 53, 308, CREAM)
 	pen.text(d.title, 87, 294, 20, WHITE, "left")
@@ -431,7 +435,7 @@ func _gear_roll_card(y: float) -> void:
 	var k: int = pool[int(ui_time * 18) % pool.size()] if spin else gear_aug
 	_gear_card(19, y, 382, have, _gear_roll)
 	if have:
-		icon(k, 53, y + 42, ELEMENT[k])
+		icon(k, 53, y + 42, aug_ink(k))
 	else:
 		pen.save()
 		pen.translate(53, y + 42)
@@ -875,7 +879,7 @@ func _paused() -> void:
 		pen.save()
 		pen.translate(x - 18, y)
 		pen.scale(.67, .67)
-		icon(k, 0, 0, ELEMENT[k])
+		icon(k, 0, 0, aug_ink(k))
 		pen.restore()
 		pen.text("Lv.%d" % levels[k], x + 17, y, 14, CREAM)
 		if perks.size() <= 8:
@@ -899,6 +903,9 @@ func pair_line() -> String:
 	for pair in PAIRS:
 		if levels[pair[0]] > 0 and levels[pair[1]] > 0:
 			bits.append("%s+%s" % [AUGMENTS[pair[0]], AUGMENTS[pair[1]]])
+	# More than three pairs would shrink past reading, so they are counted instead.
+	if bits.size() > 3:
+		return "궁합 %d개   점수 +%d%%" % [bits.size(), roundi(PAIR_SCORE * 100 * pairs_done())]
 	return "궁합 %s   점수 +%d%%" % ["  ".join(bits), roundi(PAIR_SCORE * 100 * pairs_done())]
 
 
@@ -1005,9 +1012,9 @@ func _aug_stats(k: int) -> Array:
 	var pct := func(v: float) -> String: return "%d%%" % roundi(v * 100)
 	match k:
 		0: return [["반사 후 속도", pct.call(.82 + .035 * l), pct.call(.855 + .035 * l)]]
-		1: return [["범위", str(62 + 18 * l) if l else "", str(80 + 18 * l)], ["피해", str(l) if l else "", str(l + 1)]]
+		1: return [["범위", str(62 + 18 * l) if l else "", str(80 + 18 * l)], ["피해", str((l + 1) / 2) if l else "", str((l + 2) / 2)]]
 		2: return [["공격 폭", str(26 + 8 * l), str(34 + 8 * l)]]
-		3: return [["유도탄", "%d발" % l if l else "", "%d발" % (l + 1)]]
+		3: return [["유도탄", "%d발" % l if l else "", "%d발" % (l + 1)], ["돌진당 최대", "%d발" % (2 * l) if l else "", "%d발" % (2 * l + 2)]]
 		5: return [["피해", "+%d" % l, "+%d" % (l + 1)], ["거리", pct.call(1 - .1 * l), pct.call(.9 - .1 * l)]]
 		7: return [["돌진", "%d회" % slots_at(l, hero), "%d회" % slots_at(l + 1, hero)], ["한 칸 충전", "%.2f초" % delay_at(l, hero), "%.2f초" % delay_at(l + 1, hero)]].filter(func(s: Array) -> bool: return s[1] != s[2])
 		8: return [["분신 피해", "", "1"]]
@@ -1016,8 +1023,20 @@ func _aug_stats(k: int) -> Array:
 		11: return [["충돌 피해", "", "1"]]
 		12: return [["등 뒤 피해", "", "+1"]]
 		13: return [["충전 보너스", "18%", "35%"]]
-		14: return [["불길", "", "2.2초"], ["피해", "", "1"]]
+		14: return [["불길", "", "2.2초"], ["피해", "", "1"], ["같은 적", "", "%.1f초마다" % FIRE_GAP]]
+		15: return [["번개", "%d번" % l if l else "", "%d번" % (l + 1)], ["피해", "", str(base_damage())]]
+		16: return [["범위", "%d" % POP_R[l] if l else "", "%d" % POP_R[l + 1]], ["피해", str(l + rank / 12) if l else "", str(l + 1 + rank / 12)]]
+		17: return [["조각", "%d개" % (2 * l) if l else "", "%d개" % (2 * l + 2)], ["피해", "", str(mirror_damage())]]
+		18: return [["골드", pct.call(1 + GREED_GOLD * l) if l else "", pct.call(1 + GREED_GOLD * (l + 1))], ["점수", pct.call(1 + GREED_SCORE * l) if l else "", pct.call(1 + GREED_SCORE * (l + 1))], ["하트", "", "-1"]]
+		19: return [["방패 피해", str(l) if l else "", str(l + 1)]]
+		20: return [["최대 피해", "+%d" % (2 * l) if l else "", "+%d" % (2 * l + 2)]]
+		21: return [["처치 수", "%d명" % REAP_KILLS[l] if l else "", "%d명" % REAP_KILLS[l + 1]], ["회복", "", "♥ 1"]]
 	return []
+
+
+## A card's colour, for old and new augments alike.
+func aug_ink(k: int) -> String:
+	return ELEMENT[k] if k < ELEMENT.size() else NEW_INK[k - ELEMENT.size()]
 
 
 ## Chips read left to right: label, old value, arrow, new value.
@@ -1077,7 +1096,7 @@ func pick_ui() -> void:
 		var tier: String = TIERS[4 if levels[k] and levels[k] == LIMIT[k] - 1 else levels[k]]
 		panel_box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.box(34, y, 352, 106, 18, tier + ("66" if held else "3d"), tier + "b0", 1.5)
-		icon(k, 75, y + 50, ELEMENT[k])
+		icon(k, 75, y + 50, aug_ink(k))
 		pen.text(AUGMENTS[k], 116, y + 26, 22, WHITE, "left")
 		if not levels[k] and pair_of(k) >= 0:
 			pen.text("궁합 " + AUGMENTS[pair_of(k)], 366, y + 26, 15, GOLD, "right")

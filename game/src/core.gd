@@ -26,8 +26,23 @@ const BASE_COOLDOWN := [1.45, 1.25, 1.35, 1.55, 1.55, 1.25, 1.35, 1.45]
 const BASE_SLOTS := [2, 2, 2, 3, 3, 2, 2, 2]
 
 ## Levels each augment can reach. 4 and 6 are retired and stay at 0 so saved numbers keep their meaning.
-const LIMIT := [4, 5, 4, 5, 0, 2, 0, 4, 1, 4, 3, 1, 1, 1, 1]
-const AUGMENTS := ["도탄", "별의 폭발", "거대화", "별똥별", "", "강타", "", "질풍", "분신", "황금 반사", "유령 걸음", "당구왕", "약점 간파", "완벽한 일격", "불길"]
+## New ones go on the end, so a saved augment number never changes meaning.
+const LIMIT := [4, 5, 4, 5, 0, 2, 0, 4, 1, 4, 3, 1, 1, 1, 1, 3, 2, 2, 2, 2, 2, 2]
+const AUGMENTS := ["도탄", "별의 폭발", "거대화", "별똥별", "", "강타", "", "질풍", "분신", "황금 반사", "유령 걸음", "당구왕", "약점 간파", "완벽한 일격", "불길",
+	"연쇄 번개", "펑펑 폭죽", "갈래 돌진", "황금 욕심", "방패 깨기", "콤보 엔진", "생명 수확"]
+## The burning path: one point a touch, and the same enemy burns again only after this long.
+const FIRE_GAP := .8
+## Chain lightning reaches this far from one enemy to the next.
+const ARC_REACH := 160.0
+## Fireworks: radius by level.
+const POP_R := [0.0, 70.0, 88.0]
+## Greed: gold and score on top, by level. Each level costs one heart of the bar.
+const GREED_GOLD := .6
+const GREED_SCORE := .3
+## Combo engine: every this many combo adds one dash damage, up to 2 a level.
+const COMBO_STEP := 5
+## Reaping: kills on one dash that give back a heart, by level.
+const REAP_KILLS := [0, 5, 4]
 
 ## name, sprite, price, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning,
 ## 4 landing stomp, 5 six hearts, 6 a homing shot off the first wall, 7 more gold.
@@ -151,6 +166,8 @@ class Foe extends Pt:
 	## 2 tough (purple crown, a shell that shrugs off the first hit).
 	var rank := 0
 	var shell := false
+	## When the burning path last hurt it, on the field clock.
+	var burnt := -9.0
 	## When an elite arrived, for the crown that pops up over it.
 	var born := -9.0
 
@@ -293,6 +310,9 @@ class Dash:
 	var contacts := 0
 	var pos := 0.0
 	var fired := false
+	## Homing stars sent on this dash, and whether the split shards have flown.
+	var stars := 0
+	var split := false
 
 
 class Clone extends Pt:
@@ -427,6 +447,8 @@ const ELITE_TIPS := [["금관 엘리트", "체력 두 배, 골드 더"], ["파�
 ## Two or more elites on one dash pay this much gold each.
 const CROWN_SWEEP := 6
 const ELITE_EVERY := 8
+## Shield break is hitting a shield right now, so the shield lets the blow through.
+var breaking := false
 var spawned := 0
 var best_combo := 0
 var daily_wins := 0
@@ -668,6 +690,61 @@ func pool_now() -> Array:
 	return out
 
 
+# How hard the waves get. Waves 1 to 6 stay as they always were; after that each band of five gets tougher.
+
+## Ordinary enemy life on this wave.
+func foe_life(type: int) -> int:
+	@warning_ignore("integer_division")
+	var grow := maxi(0, room - 3) / 6 + maxi(0, (room - 10) / 4) + maxi(0, (room - 20) / 3)
+	if type >= 10:
+		# Music boxes, puffers, yo-yos and tops stay soft, but not forever.
+		@warning_ignore("integer_division")
+		return 1 + maxi(0, (room - 10) / 6)
+	return [0, 1, 1, 2, 0, 2, 1, 2, 1, 1][mini(type, 9)] + grow
+
+
+func boss_life() -> int:
+	@warning_ignore("integer_division")
+	return 10 + room / 5 * 4 + maxi(0, room - 15) * 2
+
+
+func big_life() -> int:
+	@warning_ignore("integer_division")
+	return 6 + room / 5 + maxi(0, (room - 15) / 3)
+
+
+## Walking speed from wave 9 on, up to half again.
+func pace() -> float:
+	return 1 + minf(.5, maxi(0, room - 8) * .02)
+
+
+## Time between attacks for the toy kinds, down to 60% late on.
+func fury() -> float:
+	return maxf(.6, 1 - maxi(0, room - 8) * .015)
+
+
+## One crowned elite in this many enemies: 8 until wave 13, then more often, down to 4.
+func elite_every() -> int:
+	@warning_ignore("integer_division")
+	return clampi(8 - maxi(0, room - 8) / 6, 4, 8)
+
+
+## How many enemies may stand on the field at once.
+func crowd_cap() -> int:
+	@warning_ignore("integer_division")
+	return 8 + clampi((room - 10) / 5, 0, 4)
+
+
+## A danger line on the first wave of each new band.
+const BANDS := {13: "적 체력이 올라요", 16: "적이 더 빠르고 자주 쏴요", 21: "왕관이 더 자주 나와요", 26: "큰 적이 섞여 나와요", 31: "모두 더 강해져요"}
+
+
+func band_line() -> String:
+	if BANDS.has(room):
+		return BANDS[room]
+	return BANDS[31] if room > 31 and room % 5 == 1 else ""
+
+
 func base_damage() -> int:
 	return 1 + rank / 6 + int(levels[5])
 
@@ -694,11 +771,24 @@ func note(t: String, col := GOLD, line := "", hold := 1.0) -> void:
 
 
 func add_score(n: float) -> void:
-	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) * run_kit.get("mult", 1.0) * (1 + PAIR_SCORE * pairs_done()) + .5)
+	score += floori(n * (1.3 if run_kit.get("score", false) else 1.0) * run_kit.get("mult", 1.0) * (1 + PAIR_SCORE * pairs_done()) * (1 + GREED_SCORE * greed()) + .5)
+
+
+## Combo engine: one more dash damage for every few in the running combo.
+func combo_bonus() -> int:
+	if levels.size() <= 20 or not levels[20] or combo.is_empty() or combo.left <= 0:
+		return 0
+	@warning_ignore("integer_division")
+	return mini(2 * levels[20], int(combo.n) / COMBO_STEP)
+
+
+## Greed level, read safely while levels is still empty.
+func greed() -> int:
+	return levels[18] if levels.size() > 18 else 0
 
 
 ## Augments that suit each other. Holding both adds score.
-const PAIRS := [[0, 11], [1, 2], [3, 9], [7, 14], [5, 13], [8, 12]]
+const PAIRS := [[0, 11], [1, 2], [3, 9], [7, 14], [5, 13], [8, 12], [15, 11], [16, 1], [17, 9], [18, 21], [19, 12], [20, 13]]
 const PAIR_SCORE := .05
 
 

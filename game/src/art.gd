@@ -340,7 +340,9 @@ func panel_box(x: float, y: float, w: float, h: float, r: float, fill: Variant =
 
 
 ## Where each icon sits in the rendered toy icon sheet, 8 across.
+## New augments borrow the closest picture until their own is modelled: 15 star, 16 burst, 17 clone, 18 coin, 19 weak spot, 20 perfect hit, 21 heart.
 const ICON_CELLS := {0: 0, 1: 1, 2: 2, 3: 3, 5: 4, 7: 5, 8: 6, 9: 7, 10: 8, 11: 9, 12: 10, 13: 11, 14: 12,
+	15: 3, 16: 1, 17: 6, 18: 15, 19: 10, 20: 11, 21: 20,
 	"dash": 13, "skip": 14, "gold": 15, "sound": 16, "music": 17, "cup": 18, "chest": 19, "heart": 20, "score": 21}
 var icon_sheet: Texture2D
 
