@@ -211,6 +211,14 @@ func drop_king() -> void:
 			toons.erase("foes/" + id)
 
 
+## The hero's big menu sheet is only for menus; a fight draws the smaller one.
+func drop_menu() -> void:
+	for key: String in toy_sheets.keys():
+		if key.ends_with("_menu"):
+			toy_sheets.erase(key)
+			toons.erase("toys/" + key)
+
+
 ## The large sheets wave n shows: its boss, or its mini bosses and their partner (see summon).
 func big_sheets(n: int) -> Array:
 	if boss_wave(n):
@@ -234,6 +242,8 @@ func big_sheets(n: int) -> Array:
 ## the fight the first time it shows. Reading a sheet takes 25 to 60 ms on a phone. main.gd warm_step reads them.
 ## An entry is "mob:id", "vfx:id", "extra:id", "tg:id", or a toon look's file.
 var warm_list: Array[String] = []
+## The engine frame warm_step last ran in. A test that steps the game by hand never runs it.
+var warm_frame := -9
 
 
 ## The rest before wave n reads its bosses and every enemy it can bring (the special ones come from all waves so far,

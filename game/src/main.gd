@@ -179,10 +179,27 @@ func _process(delta: float) -> void:
 var warm_queued := false
 
 
+## The mode warm_step last saw. The frame a mode starts in (a wave won, a bend begun) reads nothing more.
+var warm_mode := ""
+const FIGHT_MODES := ["play", "rest", "pick", "dying", "revive", "pause", "lost"]
+
+
 ## Reads one waiting picture while nothing is fighting. On the web this waits for more.pck.
+## In the rest it first lets go of what the fight is done with (art.gd release_for), and back in the lobby of the run's.
 func warm_step() -> void:
+	warm_frame = Engine.get_process_frames()
 	if not more_ready or mode in ["play", "dying"]:
+		warm_mode = mode
 		return
+	if mode != warm_mode:
+		warm_mode = mode
+		return
+	if mode == "rest":
+		release_for(room + 1)
+	elif fight_sheets and not (mode in FIGHT_MODES):
+		release_fight()
+		warm_queued = false
+		warm_list.clear()
 	if not warm_queued:
 		warm_queued = true
 		# Only what the first waves show. Later enemies come in the rest before the wave that brings them (warm_big),
@@ -191,7 +208,8 @@ func warm_step() -> void:
 			_warm_mob(type)
 		# Hearts and magnets drop in the middle of a fight.
 		for id: String in PROPS:
-			warm_list += ["prop:" + id, "props/" + id]
+			if not (id in FIELD_PROPS[4] or id in FIELD_PROPS[5]):
+				warm_list += ["prop:" + id, "props/" + id]
 		for id: String in VFX:
 			warm_list.append("vfx:" + id)
 		for id: String in EXTRA:
@@ -200,6 +218,14 @@ func warm_step() -> void:
 			warm_list.append("tg:" + id)
 			if TG[id].light:
 				warm_list.append("vfx/telegraph/" + id)
+		# The hero and the first arena's rail, so the first frame of a run reads nothing.
+		var toy_id: String = CAST[hero][1]
+		if ResourceLoader.exists("res://art/toys/%s.webp" % toy_id):
+			warm_list += ["toy:" + toy_id, "toys/" + toy_id]
+		# The cards of the first level up.
+		warm_list.append("cards:")
+		var rail: String = RAIL_SHEETS[index_for(1)]
+		warm_list += ["rail:" + rail, "props/rail_%s#ink" % rail, "props/rail_" + rail]
 	if warm_list.is_empty():
 		return
 	var job: String = warm_list.pop_front()
@@ -210,9 +236,24 @@ func warm_step() -> void:
 		"prop":
 			prop_sheet(id)
 		"vfx":
-			vfx_sheet(id)
+			var pair := vfx_sheet(id)
+			# The line look of an edged effect too, so its first shot in a fight makes nothing.
+			if pair.size() and (EDGED.has(id) or DANGER.has(id)):
+				_edge_look(id, VFX[id].game, (pair[0] as Texture2D).get_height())
 		"extra":
-			extra_sheet(id)
+			if extra_sheet(id) and (EXTRA_EDGED.has(id) or DANGER.has("extra_" + id)):
+				_edge_look("extra_" + id, EXTRA[id].w / 2, EXTRA[id].w)
+		"arena":
+			arena_picture(int(id))
+		"rail":
+			if not rail_sheets.has(id):
+				rail_sheets[id] = load("res://art/props/rail_%s.webp" % id)
+		"toy":
+			toy_sheet(id, false)
+		"cards":
+			if card_frames == null:
+				card_frames = load("res://art/ui/cards/frames.webp")
+				card_icons = load("res://art/ui/cards/icons.webp")
 		"tg":
 			tg_sheet(id)
 		_:
@@ -1402,7 +1443,8 @@ func _fight(guide: Array[Seg]) -> void:
 	# The hit feel push has its own switch, so the shared shake keeps drawing its random numbers exactly as before.
 	var feel := not drag and (absf(feel_x) + absf(feel_y) > .1 or feel_zoom > .001)
 	if cam or close or feel:
-		draw_map(field)
+		# The arena it stands on: during a bend the new one is still being read (art.gd board_floor).
+		draw_map(field if morph.is_empty() else morph.from)
 	pen.save()
 	if close:
 		pen.translate(finale.x, finale.y)

@@ -144,6 +144,8 @@ func start(kit := {}) -> void:
 	for id: String in first_ids:
 		if mob_sheet(id):
 			toon_look("foes/" + id)
+	drop_menu()
+	fight_sheets = true
 	next_wave()
 
 
@@ -544,6 +546,7 @@ func rest_now() -> void:
 	# The arena moves first in full view, then the wave banner dims it.
 	if index_for(room + 1) != field:
 		rest += .95
+		warm_field(index_for(room + 1))
 		begin_morph(index_for(room + 1))
 
 

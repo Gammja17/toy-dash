@@ -550,7 +550,9 @@ func vfx(id: String, x: float, y: float, t: float, a := 0.0, k := 1.0) -> bool:
 	if o[7] == null:
 		o[7] = _edge_look(id, game, cell) if o[6] else RID()
 	pen.shader(add_look.get_rid())
-	pen.part_at(pair[1], from, at, to)
+	# The glow is soft, so its sheet is stored at half the body's size.
+	var g: float = pair[1].get_height() / cell
+	pen.part_at(pair[1], Rect2(from.position * g, from.size * g), at, to)
 	pen.shader(o[7])
 	pen.part_at(body, from, at, to)
 	pen.shader(RID())
@@ -647,6 +649,82 @@ func arena_picture(index: int) -> Texture2D:
 	return arenas[index]
 
 
+## Lets go, in the rest before wave n and once nothing on the field shows them, of the sheets the fight is done with:
+## bosses wave n does not bring, the backdrop and rail of the arena just left, and the menu toy (the pause screen
+## reads it again). A phone holds about one wave's pictures at a time this way.
+func release_for(n: int) -> void:
+	if foes.size() or corpses.size():
+		return
+	var keep := big_sheets(n)
+	for id: String in BIG_FOES:
+		if mob_sheets.has(id) and not keep.has(id):
+			mob_sheets.erase(id)
+			toons.erase("foes/" + id)
+	drop_menu()
+	if morph.is_empty():
+		for old: int in arenas.keys():
+			if old != field:
+				arenas.erase(old)
+				toons.erase("arenas/" + MAPS[old])
+		for name: String in rail_sheets.keys():
+			if name != RAIL_SHEETS[field]:
+				rail_sheets.erase(name)
+				toons.erase("props/rail_%s#ink" % name)
+				toons.erase("props/rail_" + name)
+		for f: int in FIELD_PROPS:
+			if f != field:
+				_drop_props(FIELD_PROPS[f])
+
+
+func _drop_props(ids: Array) -> void:
+	for id: String in ids:
+		prop_sheets.erase(id)
+		toons.erase("props/" + id)
+
+
+## Props only one arena has. They are read with it (warm_field) and go when the arena is left.
+const FIELD_PROPS := {4: ["pond"], 5: ["door_a", "door_b"]}
+
+
+## Set while a run's pictures are held. Back in the lobby they go and the lobby reads the first waves' again.
+var fight_sheets := false
+
+
+func release_fight() -> void:
+	fight_sheets = false
+	var keep := []
+	for type: int in [1, 2, 3]:
+		keep += _type_sheets(type)
+	for id: String in mob_sheets.keys():
+		if not keep.has(id):
+			mob_sheets.erase(id)
+			toons.erase("foes/" + id)
+	for old: int in arenas.keys():
+		arenas.erase(old)
+		toons.erase("arenas/" + MAPS[old])
+	for name: String in rail_sheets.keys():
+		rail_sheets.erase(name)
+		toons.erase("props/rail_%s#ink" % name)
+		toons.erase("props/rail_" + name)
+	for f: int in FIELD_PROPS:
+		_drop_props(FIELD_PROPS[f])
+
+
+## Reads arena i's backdrop, rail and own props, a piece a frame, as the bend into it starts (combat.gd rest_now).
+func warm_field(i: int) -> void:
+	if arenas.has(i):
+		return
+	var name: String = RAIL_SHEETS[i]
+	var jobs: Array[String] = []
+	# Its pond or doors grow from nothing as the bend starts, so they come first.
+	for id: String in FIELD_PROPS.get(i, []):
+		jobs += ["prop:" + id, "props/" + id]
+	jobs += ["arena:%d" % i, "arenas/" + MAPS[i], "rail:" + name, "props/rail_%s#ink" % name, "props/rail_" + name]
+	jobs.reverse()
+	for job: String in jobs:
+		warm_list.push_front(job)
+
+
 func draw_map(index: int) -> void:
 	toon("arenas/" + MAPS[index])
 	pen.picture(arena_picture(index), 0, 0, W, H)
@@ -659,7 +737,8 @@ func board_floor() -> void:
 	var k := 1.0 if morph.is_empty() else morph_ease()
 	var from: int = field if morph.is_empty() else morph.from
 	draw_map(from)
-	if morph.size():
+	# The new backdrop is read in the first frames of the bend (warm_field); it is still clear until then.
+	if morph.size() and (k >= .25 or arenas.has(field) and toons.has("arenas/" + MAPS[field])):
 		pen.save()
 		pen.alpha = k
 		draw_map(field)

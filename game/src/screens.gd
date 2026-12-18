@@ -2273,6 +2273,8 @@ func _camp() -> void:
 func _resume() -> void:
 	mode = resume_to
 	resume_sound()
+	# The pause screen read the big menu toy; the fight does not need it.
+	drop_menu()
 
 
 func camp_menu() -> void:
@@ -2935,7 +2937,16 @@ func wave_banner() -> void:
 	pen.rect(0, 92, W, H - 92, "#270e1cb8" if danger else "#0a1d19aa")
 	pen.translate(210, 397 + 26 * (1 - f) ** 2)
 	if danger:
-		unit(BOSS_UNIT[boss_kind(wave)] if major else "lancer" if wave % 10 == 3 else "king_card", 0, -74, 129)
+		var who_art: String = BOSS_UNIT[boss_kind(wave)] if major else "lancer" if wave % 10 == 3 else "king_card"
+		# Shown once its sheet is read. Until then it goes first in the reading list, so the rest never stalls on it.
+		var sheet: String = MOBS[who_art]
+		if mob_sheets.has(sheet) and toons.has("foes/" + sheet):
+			unit(who_art, 0, -74, 129)
+		elif Engine.get_process_frames() - warm_frame > 2:
+			unit(who_art, 0, -74, 129)
+		elif not warm_list.has("mob:" + sheet):
+			warm_list.push_front("foes/" + sheet)
+			warm_list.push_front("mob:" + sheet)
 	pen.text(("BOSS" if major else "MINI BOSS") if danger else FIELDS[index_for(wave)], 0, -12, 23, "#ffb277" if danger else ICE)
 	pen.text("WAVE %02d" % wave, 0, 35, 52, WHITE)
 	if danger:
