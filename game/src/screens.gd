@@ -2178,6 +2178,12 @@ func camp_menu() -> void:
 
 
 func _paused() -> void:
+	# Relics stand on both sides of the hero, three to a row, nearest first.
+	for i in relics.size():
+		@warning_ignore("integer_division")
+		var j := i / 2
+		var out := 30.0 * (j % 3)
+		relic_badge(relics[i], 136 - out if i % 2 == 0 else 284 + out, 198 + 31 * (j / 3), 12)
 	for i in cap:
 		pen.text("♥", 210 + (i - (cap - 1) / 2.0) * 29, 278, 23, "#ff8079" if i < hp else "#53655a")
 	pen.text("돌진 %d회     한 칸 충전 %.2f초" % [slots(), delay()], 210, 312, 16, CREAM)
@@ -2305,8 +2311,18 @@ func _result() -> void:
 		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, 434 if busy else 413, 15, GOLD)
 	if not today.size():
 		_chapter_result(452)
-	if evolved.size():
-		fit("진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])), 210, 534, 15, 380, "#ffb35c", "center")
+	# Evolutions and this run's relics share one line: the evolution names, or else 보물, then the relic icons.
+	if evolved.size() or relics.size():
+		var label := "진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])) if evolved.size() else "보물"
+		var trove := 22.0 * relics.size() + (8.0 if relics.size() else 0.0)
+		# Names that would shrink past reading are counted instead.
+		if pen.measure(label, 15) * .8 > 380 - trove:
+			label = "진화 %d" % evolved.size()
+		var tw := minf(pen.measure(label, 15), 380 - trove)
+		var x0 := 210 - (tw + trove) / 2
+		fit(label, x0 + tw / 2, 534, 15, tw, "#ffb35c" if evolved.size() else TIERS[4], "center")
+		for i in relics.size():
+			relic_badge(relics[i], x0 + tw + 19 + i * 22, 534, 10)
 	icon_button(70, 558, "retry", again, "한 번 더", 280, true)
 	# With coins for a workshop talent, a way there sits beside home and ranking.
 	var shop := talent_ready()
@@ -2557,6 +2573,9 @@ func pick_ui() -> void:
 	if choices.size() and choices[0] < 0:
 		_chest_ui(t)
 		return
+	if choices.size() and choices[0] >= RELIC:
+		_relic_ui(t)
+		return
 	pen.text("레벨 %d" % (rank - stock + 2), 210, 138, 17, GOLD)
 	pen.text("강화 선택", 210, 170, 30, WHITE)
 	for i in choices.size():
@@ -2580,6 +2599,69 @@ func pick_ui() -> void:
 		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 688, 15, CREAM)
 	if can_reroll() and t > .3:
 		icon_button(120, 708, "retry", reroll, "다시 뽑기  %d번" % rerolls, 180)
+
+
+# Relics
+
+## A relic's toy icon from art/ui/icons.webp, centred on (x, y), size across.
+func relic_icon(i: int, x: float, y: float, size: float) -> void:
+	if icon_sheet == null:
+		icon_sheet = load("res://art/ui/icons.webp")
+	var edge := icon_sheet.get_width() / 8.0
+	var cell: int = RELIC_INFO[i][3]
+	toon("ui/icons")
+	@warning_ignore("integer_division")
+	pen.part(icon_sheet, Rect2(cell % 8 * edge, cell / 8 * edge, edge, edge), x - size / 2, y - size / 2, size, size)
+	pen.shader(RID())
+
+
+## A held relic, small: its icon on a dark disc with a gold rim.
+func relic_badge(i: int, x: float, y: float, r: float) -> void:
+	pen.disc(x, y, r, "#0d1f23")
+	pen.ring(x, y, r, TIERS[4], 1.5)
+	relic_icon(i, x, y, r * 1.55)
+
+
+## A relic card: the evolution's gold frame, the icon, what it gives, and below the line what it costs.
+func _relic_card(i: int, x: float, y: float, held: bool) -> void:
+	if card_frames == null:
+		card_frames = load("res://art/ui/cards/frames.webp")
+		card_icons = load("res://art/ui/cards/icons.webp")
+	var info: Array = RELIC_INFO[i]
+	var ink: String = TIERS[4]
+	if held:
+		pen.box(x - 3, y - 3, CARD_W + 6, CARD_H + 6, 14, ink + "38", ink + "d0", 2)
+	pen.part(card_frames, Rect2(344, 452, 344, 452), x, y, CARD_W, CARD_H)
+	relic_icon(i, x + 86, y + 68, 88)
+	fit(info[0], x + 86, y + 131, 20, 140, WHITE, "center")
+	var lines := _two_lines(info[1], 14) if pen.measure(info[1], 14) > 140 else [info[1]]
+	if lines.size() == 1:
+		fit(lines[0], x + 86, y + 163, 14, 148, CARD_TEXT, "center")
+	else:
+		fit(lines[0], x + 86, y + 154, 14, 148, CARD_TEXT, "center")
+		fit(lines[1], x + 86, y + 172, 14, 148, CARD_TEXT, "center")
+	if info[2]:
+		fit(info[2], x + 86, y + 201, 13, 120, GEAR_RED, "center")
+	_card_tag("보물", x, y, ink)
+
+
+## After a chapter boss: three relic cards over the frozen field.
+func _relic_ui(t: float) -> void:
+	pen.text("챕터 %d 돌파" % chapter_of(room), 210, 138, 17, GOLD)
+	pen.text("보물 하나 고르기", 210, 170, 30, WHITE)
+	for i in choices.size():
+		var k: int = choices[i]
+		var at := card_spot(i, choices.size())
+		var u := clampf((t - i * .055) / .24, 0, 1)
+		var held := down(at.x, at.y, CARD_W, CARD_H)
+		pen.save()
+		pen.alpha = u
+		pen.translate(0, pow(1 - u, 3) * 26)
+		_relic_card(k - RELIC, at.x, at.y, held)
+		pen.restore()
+		if u > .7:
+			button(at.x, at.y, CARD_W, CARD_H, _pick.bind(k, at.x + 86, at.y + 68), "card", i)
+	pen.text("이번 판 끝까지 남아요", 210, 688, 15, CREAM)
 
 
 ## The same three panels, holding the boss's chests.

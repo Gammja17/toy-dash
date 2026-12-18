@@ -683,6 +683,7 @@ func _ready() -> void:
 	_builds()
 	_chapters()
 	_bosses()
+	_relics()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -2195,5 +2196,341 @@ func _bosses() -> void:
 	var crowns: int = g.portals.filter(func(o: Core.Portal) -> bool: return o.crown >= 0).size()
 	var bigs: Array = g.portals.filter(func(o: Core.Portal) -> bool: return o.mini).map(func(o: Core.Portal) -> int: return o.type)
 	expect("the wave 25 card king brings two crowns and a big train", g.boss and crowns == 2 and bigs.has(9) and bigs.has(5) and g.big_sheets(25) == ["card_king", "train_giant"])
+	drop(g)
+	clear()
+
+
+## Takes relic i the way a tap on its card does.
+func _give(g: Node2D, i: int) -> void:
+	g.mode = "pick"
+	g.back = "rest"
+	g.choices = [g.RELIC + i]
+	g.take(g.RELIC + i)
+
+
+## One drag straight down from the hero's side, so the dash goes up.
+func _dash_up(g: Node2D) -> void:
+	g.touch_down(1, Core.Pt.new(210, 600))
+	g.touch_move(1, Core.Pt.new(210, 640))
+	g.touch_move(1, Core.Pt.new(210, 680))
+	g.touch_up(1, Core.Pt.new(210, 680))
+
+
+## Relics: when they are offered, that none comes twice, that the draw is the run's own, and what each one does.
+func _relics() -> void:
+	clear()
+	var g := fresh()
+	g.start({})
+	g.first = false
+	g.room = 4
+	g.next_wave()
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	expect("a new run holds no relics", g.relics.is_empty() and not g.relic_due)
+	g.rest_now()
+	expect("a chapter boss leaves a chest and a relic", g.chest_due and g.relic_due)
+	g.frame(.016)
+	expect("the chest opens first", g.mode == "pick" and g.choices == [g.CHEST_GOLD, g.CHEST_HEART, g.CHEST_LEVEL])
+	g.take(g.CHEST_GOLD)
+	expect("the relic waits for the next frame", g.mode == "rest" and g.relic_due)
+	g.frame(.016)
+	var offered: Array = g.choices.duplicate()
+	expect("then three relic cards", g.mode == "pick" and offered.size() == 3 and offered.all(func(k: int) -> bool: return k >= g.RELIC and k < g.RELIC + g.RELIC_INFO.size()))
+	expect("three different relics", offered[0] != offered[1] and offered[1] != offered[2] and offered[0] != offered[2])
+	expect("relic cards cannot be swapped", not g.can_reroll())
+	g.ui_time += 1.0
+	g.frame(.016)
+	expect("each card is a button", g.buttons.filter(func(b: Core.Hit) -> bool: return b.kind == "card").size() == 3)
+	var rest0: float = g.rest
+	g.frame(.016)
+	expect("the rest waits while choosing", g.rest == rest0 and g.mode == "pick")
+	g._pick(offered[1], 210.0, 400.0)
+	expect("the picked relic is held and the rest goes on", g.relics == [offered[1] - g.RELIC] and g.mode == "rest" and not g.relic_due)
+	g.frame(.016)
+	expect("one relic per chapter", g.mode == "rest")
+	expect("a relic note shows its name", g.msg.size() and g.msg.t.contains(g.RELIC_INFO[g.relics[0]][0]))
+	# Only the boss that ends a chapter.
+	for room in [3, 7, 9]:
+		g.room = room
+		g.boss = true
+		g.rest_now()
+		expect("a boss on wave %d leaves no relic" % room, not g.relic_due)
+		g.chest_due = false
+	g.room = 10
+	g.boss = false
+	g.rest_now()
+	expect("a plain wave 10 leaves no relic", not g.relic_due)
+	g.boss = true
+	g.rest_now()
+	expect("the boss of wave 10 does", g.relic_due)
+	g.chest_due = false
+	g.first = true
+	g.relic_due = false
+	g.rest_now()
+	expect("the first run's tutorial leaves none", not g.relic_due)
+	g.first = false
+	# Augments still to pick come before the relic.
+	g.mode = "rest"
+	g.relic_due = true
+	g.stock = 1
+	g.frame(.016)
+	expect("an augment pick waits in front of the relic", g.mode == "pick" and g.choices[0] >= 0 and g.choices[0] < g.RELIC and g.relic_due)
+	g.take(g.choices[0])
+	g.frame(.016)
+	expect("and the relic follows", g.mode == "pick" and g.choices[0] >= g.RELIC)
+	# Never twice.
+	var held: int = g.relics[0]
+	expect("a relic held is not offered again", not g.choices.has(g.RELIC + held))
+	g.choices.append(g.RELIC + held)
+	g.take(g.RELIC + held)
+	expect("nor taken twice", g.relics.size() == 1 and g.mode == "pick")
+	g.relics = range(g.RELIC_INFO.size()).filter(func(i: int) -> bool: return i != 6)
+	g.mode = "rest"
+	g.open_relics()
+	expect("with one left only that one comes", g.choices == [g.RELIC + 6])
+	g.take(g.RELIC + 6)
+	g.relic_due = true
+	g.open_relics()
+	expect("with all held no card comes", g.mode == "rest" and not g.relic_due and g.relics.size() == g.RELIC_INFO.size())
+	var twice := false
+	for n in 60:
+		g.relics = range(n % g.RELIC_INFO.size())
+		g.mode = "rest"
+		g.open_relics()
+		var seen := {}
+		for k: int in g.choices:
+			if seen.has(k) or g.relics.has(k - g.RELIC):
+				twice = true
+			seen[k] = true
+		g.mode = "rest"
+	expect("sixty draws never repeat a card or offer one held", not twice)
+	# The draw is the run's seeded random, three numbers for three cards.
+	g.relics = []
+	g.mode = "rest"
+	var rolls0: int = g.rolls
+	g.open_relics()
+	expect("three cards take three of the run's numbers", g.rolls - rolls0 == 3)
+	g.mode = "rest"
+	g.save()
+	expect("relics are not saved", not JSON.stringify(g.read_json(SAVE)).contains("relic"))
+	drop(g)
+	var draws := []
+	for n in 2:
+		g = fresh()
+		g.start({})
+		g.open_relics()
+		draws.append(g.choices.duplicate())
+		drop(g)
+	expect("the same seed offers the same relics", draws[0] == draws[1] and draws[0].size() == 3)
+	g = fresh()
+	expect("a restart holds none", g.relics.is_empty())
+	g.relics = [1, 2]
+	g.start({})
+	expect("a new run clears them", g.relics.is_empty())
+	drop(g)
+
+	# 반사 일격: double on the first hit after a wall, one less on a straight hit.
+	g = _at(6)
+	g.rank = 12
+	var e: Core.Foe = _foe(g, 210, 300, 40)
+	var s := _seg(210, 500, 210, 320, "enemy", e)
+	var plain: int = g.direct_damage(e, s)
+	s.banks = 1
+	var plain_bank: int = g.direct_damage(e, s)
+	_give(g, g.RELIC_BANK)
+	var banked: int = g.direct_damage(e, s)
+	s.banks = 0
+	var straight: int = g.direct_damage(e, s)
+	expect("반사 일격 doubles after a wall, takes one off a straight hit", plain == 3 and banked == plain_bank * 2 and straight == 2)
+	g.rank = 0
+	s.banks = 0
+	expect("but never below one", g.direct_damage(e, s) == 1)
+	# 유리 몸 and 가득한 힘.
+	g.rank = 12
+	g.relics = []
+	var cap0: int = g.cap
+	g.hp = cap0
+	_give(g, g.RELIC_GLASS)
+	expect("유리 몸 costs two hearts and adds one damage", g.cap == cap0 - 2 and g.hp == g.cap and g.direct_damage(e, s) == plain + 1)
+	g.relics = [g.RELIC_FULL]
+	g.hp = g.cap
+	var full: int = g.direct_damage(e, s)
+	g.hp = g.cap - 1
+	expect("가득한 힘 adds one only at full hearts", full == plain + 1 and g.direct_damage(e, s) == plain)
+	drop(g)
+	# 큰 심장.
+	g = _at(6)
+	g.hp = g.cap - 1
+	cap0 = g.cap
+	var delay0: float = g.delay()
+	_give(g, g.RELIC_HEART)
+	expect("큰 심장 adds a heart and fills one", g.cap == cap0 + 1 and g.hp == cap0)
+	expect("and the dash charges slower", is_equal_approx(g.delay(), delay0 * g.RELIC_SLOW) and is_equal_approx(g.delay_at(0, g.hero), g.BASE_COOLDOWN[g.hero] * g.RELIC_SLOW))
+	drop(g)
+	# 위기 수확.
+	var gained := []
+	for hurt in [false, true]:
+		g = _at(6)
+		g.relics = [g.RELIC_LOW]
+		g.hp = g.cap - (1 if hurt else 0)
+		var q := Core.Gem.new(g.p.x, g.p.y)
+		q.v = 1.0
+		q.at = -9.0
+		g.gems.clear()
+		g.gems.append(q)
+		g.collect()
+		gained.append(g.xp)
+		drop(g)
+	expect("위기 수확 doubles experience while a heart is missing", gained[0] == 1.0 and gained[1] == 2.0)
+	# 박자 돌진.
+	g = _at(6)
+	var slots0: int = g.slots()
+	_give(g, g.RELIC_BEAT)
+	expect("박자 돌진 takes one dash", g.slots() == slots0 - 1)
+	var left := []
+	for n in 4:
+		g.charges = g.slots()
+		g.mode = "play"
+		_dash_up(g)
+		left.append(g.charges)
+		g.dash = null
+	var top: int = g.slots()
+	expect("and every fourth dash gives its charge back", g.swipes == 4 and left == [top - 1, top - 1, top - 1, top])
+	drop(g)
+	# 별 자석.
+	var swept := []
+	for on in [false, true]:
+		g = _at(6)
+		var reach0: float = g.gem_reach()
+		if on:
+			_give(g, g.RELIC_MAGNET)
+			expect("별 자석 halves the pickup reach", is_equal_approx(g.gem_reach(), reach0 / 2))
+		var q := Core.Gem.new(60, 200)
+		q.v = 1.0
+		q.at = -9.0
+		g.gems.clear()
+		g.gems.append(q)
+		g.dash = Core.Dash.new()
+		g.dash.kos = 3
+		g.finish_dash()
+		g.dash = null
+		swept.append(g.gems.is_empty() and g.xp > 0)
+		drop(g)
+	expect("and pulls every shard in after a perfect dash", swept == [false, true])
+	# 탄환 사냥.
+	var paid := []
+	for on in [false, true]:
+		g = _at(6)
+		if on:
+			g.relics = [g.RELIC_SHOTS]
+		g.shots.clear()
+		g.shots.append(Core.Shot.new(g.p.x, g.p.y))
+		g.dash = Core.Dash.new()
+		var bank0: int = g.bank
+		g._step_shots(0.0, true)
+		paid.append(g.bank - bank0)
+		g.dash = null
+		drop(g)
+	expect("탄환 사냥 pays a coin for a shot dashed through", paid == [0, 1])
+	# 출발 방패.
+	g = _at(6)
+	g.inv = 0.0
+	g.next_wave()
+	var bare: float = g.inv
+	_give(g, g.RELIC_GUARD)
+	g.mode = "play"
+	g.next_wave()
+	expect("출발 방패 starts each wave untouchable", bare <= 0 and g.inv >= g.RELIC_GUARD_TIME)
+	g.update(.5)
+	var had: int = g.hp
+	g.hurt(false, "test")
+	expect("and a blow in those seconds does nothing", g.hp == had)
+	drop(g)
+	# 회피 충전.
+	for on in [false, true]:
+		g = _at(6)
+		if on:
+			g.relics = [g.RELIC_DODGE]
+		g.charges = g.slots() - 1
+		g.phase = 0.0
+		g.inv = 0.0
+		var hp0: int = g.hp
+		g.hurt(true, "test")
+		expect("a close dodge gives a dash with 회피 충전" if on else "and none without it", g.dodges == 1 and g.hp == hp0 and g.charges == g.slots() - (0 if on else 1))
+		drop(g)
+	# 무사 회복.
+	g = _at(6)
+	_give(g, g.RELIC_CLEAN)
+	g.hp = g.cap - 2
+	g.wave_hurt = false
+	g.rest_now()
+	var healed: int = g.hp
+	g.hp = g.cap - 2
+	g.wave_hurt = true
+	g.rest_now()
+	expect("무사 회복 heals one after a clean wave only", healed == g.cap - 1 and g.hp == g.cap - 2)
+	var hearts := []
+	for on in [false, true]:
+		g.relics = [g.RELIC_CLEAN] if on else []
+		g.items.clear()
+		var big: Core.Foe = _foe(g, 210, 300, 1)
+		big.mini = true
+		g.drop(big)
+		hearts.append(g.items.filter(func(o: Core.Item) -> bool: return o.value > 0).size())
+	expect("and the big ones drop no heart", hearts == [1, 0])
+	drop(g)
+	# 왕관 사냥.
+	var crowned := []
+	var coins := []
+	for on in [false, true]:
+		g = _at(12)
+		if on:
+			g.relics = [g.RELIC_CROWN]
+		g.spawned = 0
+		var n := 0
+		for i in 40:
+			g.enemy(1, 80 + i % 6 * 50, 300, 5)
+			if g.foes[-1].elite:
+				n += 1
+		crowned.append(n)
+		g.foes.clear()
+		var king: Core.Foe = _foe(g, 210, 300, 1)
+		king.elite = true
+		king.rank = 1
+		var bank0: int = g.bank
+		g.harm(king, 5, Core.Pt.new(210, 400), true)
+		coins.append(g.bank - bank0)
+		drop(g)
+	expect("왕관 사냥 brings more crowns", crowned[1] > crowned[0] and crowned[0] == 5)
+	expect("and pays more for each", coins[1] - coins[0] == g.RELIC_CROWN_GOLD)
+	# The screens that list them, and the bot that picks the first card.
+	g = _at(6)
+	g.relics = range(g.RELIC_INFO.size())
+	g.evolved = [0, 3]
+	g.pause()
+	g.frame(.016)
+	expect("the pause screen draws with every relic", g.mode == "pause")
+	g.give_up()
+	g.frame(.016)
+	expect("so does the result", g.mode == "lost")
+	drop(g)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 4
+	g.next_wave()
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.rest_now()
+	var first_card := -1
+	for f in 900:
+		g.play(1, true, null, null)
+		if first_card < 0 and g.mode == "pick" and g.choices.size() and g.choices[0] >= g.RELIC:
+			first_card = g.choices[0] - g.RELIC
+		if g.relics.size():
+			break
+	expect("the replay bot takes the first relic card", first_card >= 0 and g.relics == [first_card])
 	drop(g)
 	clear()

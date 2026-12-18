@@ -87,6 +87,9 @@ func _auto(i: int) -> void:
 			# Start boons: an upgrade to start with, else a heart, else the first.
 			if BOONS.has(choices[0]):
 				n = maxi(0, choices.find(BOON_AUG) if choices.has(BOON_AUG) else choices.find(BOON_HEART))
+			# Relics: the first card.
+			elif choices[0] >= RELIC:
+				n = 0
 			var at := card_spot(n, choices.size()) + Vector2(86, 113) if choices[0] >= 0 else Vector2(210, 344 + 116 * n)
 			_down = [at.x, at.y]
 		elif mode == "revive":

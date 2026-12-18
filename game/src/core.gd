@@ -785,7 +785,7 @@ func power() -> int:
 
 
 func slots_at(lv: int, who: int) -> int:
-	return BASE_SLOTS[who] + mini(2, ceili(lv / 2.0)) + (1 if run_kit.get("dash", false) else 0)
+	return BASE_SLOTS[who] + mini(2, ceili(lv / 2.0)) + (1 if run_kit.get("dash", false) else 0) - (1 if relic(RELIC_BEAT) else 0)
 
 
 func slots() -> int:
@@ -793,7 +793,7 @@ func slots() -> int:
 
 
 func delay_at(lv: int, who: int) -> float:
-	return BASE_COOLDOWN[who] * pow(.85, mini(4, lv) / 2)
+	return BASE_COOLDOWN[who] * pow(.85, mini(4, lv) / 2) * (RELIC_SLOW if relic(RELIC_HEART) else 1.0)
 
 
 func delay() -> float:
@@ -869,7 +869,7 @@ const GEM_REACH := 22.0
 
 ## The pickup range past the dash line, with the workshop magnet.
 func gem_reach() -> float:
-	return GEM_REACH + TALENT_REACH * talent("reach")
+	return (GEM_REACH + TALENT_REACH * talent("reach")) * (.5 if relic(RELIC_MAGNET) else 1.0)
 
 
 func width() -> float:
@@ -1048,6 +1048,45 @@ const BOON_REROLLS := 2
 ## Augments the start boon can hand out.
 const BOON_AUGS := [8, 11, 12, 13, 14, 15, 16, 17, 19, 20]
 var boon_aug := -1
+## Relics (보물): one of three after each chapter boss, kept to the end of the run, one copy each. Choices hold them
+## as RELIC + index. Each is [name, what it gives, what it costs or "" for none, cell of art/ui/icons.webp].
+const RELIC := 200
+const RELIC_INFO := [
+	["반사 일격", "벽 반사 뒤 첫 타격 피해 2배", "바로 친 타격 피해 -1", 0],
+	["큰 심장", "최대 하트 +1칸, 1칸 회복", "충전 시간 +25%", 20],
+	["위기 수확", "하트가 빠져 있으면 경험치 2배", "", 43],
+	["박자 돌진", "4번째 돌진마다 1칸 돌려받아요", "돌진 -1회", 13],
+	["별 자석", "완벽한 돌진 뒤 경험치 모두 흡수", "줍는 범위 절반", 21],
+	["탄환 사냥", "돌진으로 지나친 탄환마다 +1 코인", "", 61],
+	["출발 방패", "웨이브가 시작되면 3초 무적", "", 58],
+	["유리 몸", "돌진 피해 +1", "최대 하트 -2칸", 4],
+	["회피 충전", "아슬아슬 피하면 돌진 1칸 충전", "", 8],
+	["가득한 힘", "하트가 가득하면 돌진 피해 +1", "", 60],
+	["무사 회복", "무사 통과하면 하트 1칸 회복", "보스 하트 없음", 38],
+	["왕관 사냥", "왕관 적이 자주 나오고 처치 +5 코인", "", 18]]
+const RELIC_BANK := 0
+const RELIC_HEART := 1
+const RELIC_LOW := 2
+const RELIC_BEAT := 3
+const RELIC_MAGNET := 4
+const RELIC_SHOTS := 5
+const RELIC_GUARD := 6
+const RELIC_GLASS := 7
+const RELIC_DODGE := 8
+const RELIC_FULL := 9
+const RELIC_CLEAN := 10
+const RELIC_CROWN := 11
+const RELIC_BEAT_EVERY := 4
+const RELIC_SLOW := 1.25
+const RELIC_GUARD_TIME := 3.0
+const RELIC_CROWN_GOLD := 5
+## Relics held in this run, in the order they were taken. Not saved: a new run starts with none.
+var relics: Array = []
+var relic_due := false
+
+
+func relic(i: int) -> bool:
+	return relics.has(i)
 
 
 func evo(i: int) -> bool:

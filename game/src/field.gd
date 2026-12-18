@@ -284,7 +284,14 @@ func vulnerable(e: Foe, source: Pt) -> bool:
 
 func direct_damage(e: Foe, s: Seg) -> int:
 	var weak := (s.a.x - e.x) * cos(e.angle) + (s.a.y - e.y) * sin(e.angle) < 0
-	return base_damage() + combo_bonus() + (s.banks if power() == 2 else 0) + (levels[12] if weak else 0) + (2 if leads(e) and s.ric else 0)
+	var n: int = base_damage() + combo_bonus() + (s.banks if power() == 2 else 0) + (levels[12] if weak else 0) + (2 if leads(e) and s.ric else 0)
+	if relics.is_empty():
+		return n
+	n += (1 if relic(RELIC_GLASS) else 0) + (1 if relic(RELIC_FULL) and hp >= cap else 0)
+	# banks counts wall bounces since the last enemy, so above 0 means the first hit after a wall.
+	if relic(RELIC_BANK):
+		n = n * 2 if s.banks > 0 else maxi(1, n - 1)
+	return n
 
 
 ## The pull of the finger as the first step of a dash, or null when it is too short.

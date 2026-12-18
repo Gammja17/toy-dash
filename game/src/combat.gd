@@ -81,6 +81,8 @@ func start(kit := {}) -> void:
 	evolved = []
 	rares = []
 	boon_aug = -1
+	relics = []
+	relic_due = false
 	time = 0
 	first = not kit.get("skip", false)
 	if kit.get("skip", false):
@@ -185,6 +187,9 @@ func next_wave() -> void:
 	if run_kit.get("daily", {}).get("rule") == "crowd":
 		spawn_left = spawn_left * 3 / 2
 	spawn_count = 1 if boss else spawn_left
+	if relic(RELIC_GUARD) and not first:
+		inv = maxf(inv, RELIC_GUARD_TIME)
+		act("ring", p.x, p.y, {"col": "#74b8ff", "r": 60.0})
 	if first:
 		enemy(1, 232, 467, 1.6)
 		enemy(1, 105, 496, 2)
@@ -379,7 +384,7 @@ func enemy(type: int, x: float, y: float, t: float, mini := false, plain := fals
 	e.side = 1 if (foes.size() + room) % 2 else -1
 	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini and not plain:
 		spawned += 1
-		var every := elite_every()
+		var every := maxi(3, elite_every() - 3) if relic(RELIC_CROWN) else elite_every()
 		if spawned % every == 0:
 			@warning_ignore("integer_division")
 			_crown_up(e, (spawned / every) % (5 if room >= ELITE_MORE else 3))
@@ -509,6 +514,8 @@ func rest_now() -> void:
 	if boss and not first:
 		chest_due = true
 		boss_took = clock - wave_from
+		# A chapter boss also leaves a relic to choose, after the chest.
+		relic_due = room % CHAPTER_WAVES == 0
 	if boss:
 		chapter_clear()
 	# A wave cleared without a scratch pays a little extra.
@@ -519,6 +526,10 @@ func rest_now() -> void:
 		var coins := clean_gold()
 		pay(coins)
 		note("무사 통과 %d연속  +%d 코인" % [clean_run, coins] if clean_run > 1 else "무사 통과  +%d 코인" % coins, ICE)
+		if relic(RELIC_CLEAN) and hp < cap:
+			hp += 1
+			hp_time = 2
+			msg.line = "%s  ♥ +1" % RELIC_INFO[RELIC_CLEAN][0]
 	elif not first:
 		clean_run = 0
 	fresh()
@@ -684,6 +695,8 @@ func _item(e: Pt, value: int, at: Pt) -> void:
 func drop(e: Foe) -> void:
 	var roll: float = rnd.call()
 	var value := 2 if leads(e) else 1 if e.mini else 0 if roll < .03 else -1
+	if value > 0 and relic(RELIC_CLEAN):
+		value = -1
 	if value >= 0:
 		_item(e, value, keep(Pt.new(e.x + (-26 if e.x > 210 else 26), e.y), ITEM_PAD))
 	var total := 6 if leads(e) else 2 if e.type == 3 else 1
@@ -770,7 +783,7 @@ func collect(a: Pt = null, d := 0.0) -> void:
 		popup = add_fx("xp", p.x, p.y)
 		popup.vy = -65
 	popup.amount += 4 * n
-	xp += n * (1 + TALENT_XP * talent("xp")) * (1 + BOON_XP_MORE if boon() == BOON_XP else 1.0)
+	xp += n * (1 + TALENT_XP * talent("xp")) * (1 + BOON_XP_MORE if boon() == BOON_XP else 1.0) * (2.0 if relic(RELIC_LOW) and hp < cap else 1.0)
 	streak = (streak + 1) % 8 if time - last_chirp < .28 else 0
 	last_chirp = time
 	sample("item_gem_01", .076, 1.06 + .085 * streak, .035, "pickup")
@@ -788,7 +801,7 @@ func collect(a: Pt = null, d := 0.0) -> void:
 
 ## Swap the three cards for others, once a run. The first two guided picks stay as they are.
 func can_reroll() -> bool:
-	return rerolls > 0 and mode == "pick" and choices.size() and choices[0] >= 0 and rank - stock >= 2
+	return rerolls > 0 and mode == "pick" and choices.size() and choices[0] >= 0 and choices[0] < RELIC and rank - stock >= 2
 
 
 func reroll() -> void:
@@ -999,6 +1012,9 @@ func take(k: int) -> void:
 		if stock:
 			choose(true)
 		return
+	if k >= RELIC:
+		take_relic(k - RELIC)
+		return
 	if k >= EVO:
 		take_evolution(k - EVO)
 		return
@@ -1060,6 +1076,47 @@ func take_evolution(i: int) -> void:
 	sample("reveal", .6, 1.25)
 	note("진화  %s" % EVOLVE[i][2], GOLD, "%s + %s" % [AUGMENTS[EVOLVE[i][0]], AUGMENTS[EVOLVE[i][1]]], 2.2)
 	chime([659, 880, 1175, 1568], .06, .04)
+	if stock:
+		choose(true)
+
+
+## Three relics not held yet, drawn from the run's random numbers like the cards.
+func open_relics() -> void:
+	relic_due = false
+	var pool := range(RELIC_INFO.size()).filter(func(i: int) -> bool: return not relics.has(i))
+	choices = []
+	while pool.size() and choices.size() < 3:
+		choices.append(RELIC + pool.pop_at(int(rnd.call() * pool.size())))
+	if choices.is_empty():
+		return
+	rares = []
+	buttons = []
+	back = mode
+	mode = "pick"
+	reveal = ui_time
+	sample("reveal", .6, .8)
+
+
+func take_relic(i: int) -> void:
+	if relics.has(i):
+		return
+	relics.append(i)
+	buttons = []
+	mode = back
+	if i == RELIC_HEART:
+		cap += 1
+		hp = mini(cap, hp + 1)
+		hp_time = 2
+	elif i == RELIC_GLASS:
+		cap = maxi(2, cap - 2)
+		hp = mini(hp, cap)
+		hp_time = 2
+	elif i == RELIC_BEAT:
+		charges = mini(charges, slots())
+	var info: Array = RELIC_INFO[i]
+	note("보물  %s" % info[0], GOLD, info[1], 2.2)
+	sample("reveal", .6, 1.25)
+	chime([523, 784, 1047, 1568], .06, .04)
 	if stock:
 		choose(true)
 
@@ -1131,6 +1188,11 @@ func hurt(moving: bool, why := "알 수 없는 공격", src: Pt = null, poison :
 		var bonus := DODGE_SCORE * room
 		add_score(bonus)
 		prize = {"why": "회피 성공", "until": time + 1.05, "n": bonus, "head": "아슬아슬"}
+		if relic(RELIC_DODGE) and charges < slots():
+			charges += 1
+			charge_pulse = .16
+			if charges == slots():
+				refill = 0
 		chime([880, 1175], .04, .025)
 	if moving or phase > 0 or inv > 0 or hp <= 0:
 		return
@@ -1331,7 +1393,7 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		life_elites += 1
 		run_elites += 1
 		mission("elites", 1)
-		pay(2)
+		pay(2 + (RELIC_CROWN_GOLD if relic(RELIC_CROWN) else 0))
 		add_score(100 * room)
 		# A ring in the crown's colour bursts from where it fell.
 		for k in [1.0, 1.7]:
@@ -1409,6 +1471,11 @@ func finish_dash() -> void:
 			if refill >= delay():
 				gain(0)
 		chime([784, 988, 1318], .045, .022)
+		if relic(RELIC_MAGNET) and gems.size():
+			# A magnet at the hero's feet, picked up at once.
+			_item(p, 0, Pt.new(p.x, p.y))
+			items[-1].born = -1
+			collect()
 	if levels[14]:
 		var o := Fire.new()
 		o.segs = d.history
@@ -2490,6 +2557,8 @@ func update(dt: float) -> void:
 		collect()
 	if chest_due and not dash and not drag and mode == "rest":
 		open_chest()
+	elif relic_due and not stock and not dash and not drag and mode == "rest":
+		open_relics()
 	if stock and not dash:
 		choose()
 
@@ -2770,6 +2839,9 @@ func _step_shots(dt: float, moving: bool) -> void:
 		if moving:
 			if dash:
 				dash.crossed.append(o)
+			if relic(RELIC_SHOTS):
+				pay(1)
+				act("ring", o.x, o.y, {"col": GOLD, "r": 22.0})
 			if levels[9]:
 				reflect(o)
 			else:
@@ -2929,6 +3001,10 @@ func touch_up(id: int, at: Pt) -> void:
 	dash = Dash.new()
 	dash.path = [route[0]]
 	swipes += 1
+	if relic(RELIC_BEAT) and swipes % RELIC_BEAT_EVERY == 0:
+		charges += 1
+		charge_pulse = .16
+		act("ring", p.x, p.y, {"col": ICE, "r": 48.0})
 	shoot()
 	beep(610, 90, .15, .052)
 	var s := route[0]
