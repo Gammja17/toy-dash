@@ -57,7 +57,7 @@ const KINDS := {
 	8: ["고무 악어", "#d796ff", 4.0],
 	9: ["깜짝 상자", "#ffdf65", 3.7],
 	10: ["오르골", "#deb6ff", 3.8],
-	11: ["풍선 인형", "#ffc77c", 3.3],
+	11: ["풍선 복어", "#ffc77c", 3.3],
 	12: ["요요", "#ffdb82", 3.7],
 	13: ["팽이", "#c5ef8a", 3.9]}
 ## One line shown under the name on the wave a kind first comes in.
@@ -122,6 +122,8 @@ class Foe extends Pt:
 	var rush: Aim
 	var rounds := 0
 	var dazed := 0.0
+	## A top that has been knocked still. It fights on as a plain enemy but keeps its own picture.
+	var dizzy := false
 	var second := false
 	var bomb := false
 	var volley: Timed

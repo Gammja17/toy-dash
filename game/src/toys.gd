@@ -17,7 +17,8 @@ const TOY_FOOT := .21
 const FOOT_LINE := .32
 
 ## Enemies that are toys already. The others still use their stand-in picture.
-const MOBS := {"sword": "teeth", "lancer": "train", "boss_guard": "king"}
+const MOBS := {"sword": "teeth", "archer": "card", "heavy": "monkey", "boss_mage": "toybox", "lancer": "train", "guard": "crab", "bomber": "frog",
+	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king"}
 ## Cells of an enemy sheet, 8 across: 12 idle, 8 warning, 12 attacking, 12 falling over.
 const WARN := 12
 const STRIKE := 20
@@ -141,9 +142,9 @@ func mob_sheet(id: String) -> Texture2D:
 	return mob_sheets[id]
 
 
-## The king is large and rare, so he leaves the memory after his fight.
+## The bosses are large and rare, so they leave the memory after their fight.
 func drop_king() -> void:
-	for id in ["king", "king_shield"]:
+	for id in ["king", "king_shield", "toybox"]:
 		mob_sheets.erase(id)
 		toons.erase("foes/" + id)
 

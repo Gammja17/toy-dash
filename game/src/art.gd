@@ -51,6 +51,9 @@ const RELICS := {
 	"music": ["...........", "....wwwwww.", "....wwwwww.", "....w....w.", "....w....w.", "....w....w.", "....w....w.", "..www..www.", ".wwww.wwww.", ".wwww.wwww.", "..ww...ww.."],
 	"score": [".....w.....", "....wwh....", "....whh....", "wwwwwhhhhha", ".wwhhhhhha.", "..whhhhha..", "..whhhhha..", ".wwhhahhha.", ".whaa.aaha.", ".a.......a.", "..........."]}
 
+## Where the crab robot holds its claws, from its middle.
+const CRAB_REACH := 26.0
+const CRAB_LIFT := 12.0
 const SHIELDS := {
 	6: {"r": 30.0, "tall": 27.0, "lift": 3.0, "thick": 4.0, "rim": [226, 238, 246], "face": [74, 128, 186], "mark": [255, 209, 104], "edge": "#1d2c47"},
 	4: {"r": 47.0, "tall": 41.0, "lift": 7.0, "thick": 6.0, "rim": [250, 199, 96], "face": [176, 48, 66], "mark": [255, 232, 164], "edge": "#3b1626"}}
@@ -147,10 +150,16 @@ func windup(e: Foe) -> float:
 func draw_foe(e: Foe, flip: bool) -> void:
 	var id := foe_sprite(e)
 	if MOBS.has(id):
+		var sheet: String = MOBS[id]
+		var cell := mob_cell(e, windup(e))
+		# A knocked top wobbles on its own short loop until it falls.
+		if e.dizzy:
+			sheet = "top_dizzy" if e.fallen < 0 else "top"
+			cell = posmod(int(time * 8) + e.side * 3, 12) if e.fallen < 0 else cell
 		if e.gold and e.blink <= .05:
-			mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .62 + .1 * sin(time * 9), Color(1, .76, .12))
+			mob(sheet, cell, e.x, e.y + e.r * .8, e.r, flip, .62 + .1 * sin(time * 9), Color(1, .76, .12))
 		else:
-			mob(MOBS[id], mob_cell(e, windup(e)), e.x, e.y + e.r * .8, e.r, flip, .78 if e.blink > .05 else 0.0)
+			mob(sheet, cell, e.x, e.y + e.r * .8, e.r, flip, .78 if e.blink > .05 else 0.0)
 		return
 	var size := e.r * 3.93
 	var rim := 3.0 if e.mini or e.type == 4 else 2.0
@@ -382,10 +391,11 @@ static func lit(rgb: Array, k: float) -> Color:
 ## A curved shield standing upright on the ground circle around its owner.
 ## The wall is cut into plates. Plates facing away show their wooden back and are drawn behind the owner.
 func shield_art(e: Foe, front: bool) -> void:
-	if e.guard:
+	if e.guard or e.type == 6:
 		if (sin(e.angle) >= 0) == front:
 			var side := posmod(roundi(e.angle / TAU * SHIELD_TURNS), SHIELD_TURNS)
-			mob("king_shield", side, e.x + 47 * cos(e.angle), e.y + 47 * sin(e.angle) * (1.0 if front else .72) + 16, e.r)
+			var reach := 47.0 if e.guard else CRAB_REACH
+			mob("king_shield" if e.guard else "crab_shield", side, e.x + reach * cos(e.angle), e.y + reach * sin(e.angle) * (1.0 if front else .72) + (16.0 if e.guard else CRAB_LIFT), e.r)
 		return
 	var kit: Dictionary = SHIELDS[e.type]
 	var r: float = kit.r

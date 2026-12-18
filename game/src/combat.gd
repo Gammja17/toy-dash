@@ -1855,6 +1855,7 @@ func _bounce(seg: Seg) -> void:
 		if not seg.pinned:
 			stun = .043
 		if seg.foe.type == 13:
+			seg.foe.dizzy = true
 			seg.foe.type = 1
 			seg.foe.swing = false
 			seg.foe.t = 1.8
