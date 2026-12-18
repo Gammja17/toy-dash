@@ -306,3 +306,105 @@ func board_rename(v: String) -> void:
 	d.name = title
 	board_save()
 	board_note = "방금 기록에 이름을 적었어요" if board_run.size() else "이제 이 이름으로 기록해요"
+
+
+# Chapter goals
+
+## The chapter a wave belongs to: waves 1 to 5 are chapter 1.
+static func chapter_of(wave: int) -> int:
+	@warning_ignore("integer_division")
+	return maxi(0, wave - 1) / CHAPTER_WAVES + 1
+
+
+## One dash that hits this many, in an odd chapter.
+static func star_hits(c: int) -> int:
+	@warning_ignore("integer_division")
+	return STAR_HITS[mini((c - 1) / 2, STAR_HITS.size() - 1)]
+
+
+## The whole chapter inside this many seconds of fight time, in an even chapter.
+static func star_secs(c: int) -> int:
+	@warning_ignore("integer_division")
+	return STAR_SECS[mini(c / 2 - 1, STAR_SECS.size() - 1)]
+
+
+## What goal k of chapter c asks, in a few words.
+static func goal_line(c: int, k: int) -> String:
+	if k == 0:
+		return "보스 물리치기"
+	if k == 1:
+		return "보스 무피해"
+	return "한 번에 %d마리 맞히기" % star_hits(c) if c % 2 else "%d초 안에 돌파" % star_secs(c)
+
+
+## The stars of chapter c as bits; anything out of range has none.
+func star_bits(c: int) -> int:
+	return stars[c - 1] if c >= 1 and c <= stars.size() else 0
+
+
+func star_count(c: int) -> int:
+	var bits := star_bits(c)
+	return (bits & 1) + (bits >> 1 & 1) + (bits >> 2 & 1)
+
+
+## The next goal not yet reached, as [chapter, goal]: the first one missing up to the furthest chapter reached,
+## else the first goal of the chapter after it. [0, 0] once every chapter is full.
+func next_goal() -> Array:
+	var reach := clampi(chapter_of(best), 1, CHAPTERS)
+	for c in range(1, reach + 1):
+		for k in 3:
+			if not star_bits(c) & 1 << k:
+				return [c, k]
+	return [reach + 1, 0] if reach < CHAPTERS else [0, 0]
+
+
+## Daily runs and the first dash of a first run do not count.
+func goals_on() -> bool:
+	return not first and not run_kit.has("daily")
+
+
+## Goal k of chapter c was reached in this run. The first time ever it lights a star, pays once and shows a note.
+func earn_star(c: int, k: int) -> void:
+	if not goals_on() or c < 1 or c > stars.size():
+		return
+	for r: Array in run_stars:
+		if r[0] == c and r[1] == k:
+			return
+	var new := not star_bits(c) & 1 << k
+	run_stars.append([c, k, new])
+	if not new:
+		return
+	stars[c - 1] = star_bits(c) | 1 << k
+	bank += STAR_GOLD
+	earned += STAR_GOLD
+	# Notes that come together show one after another.
+	var at := ui_time
+	if star_notes.size():
+		at = maxf(at, star_notes[-1].at + STAR_NOTE_TIME)
+	star_notes.append({"c": c, "k": k, "at": at})
+	chime([784, 1047, 1568], .06, .04)
+	save()
+
+
+## A boss wave that ends a chapter was cleared: the boss, maybe without a scratch, maybe in time.
+func chapter_clear() -> void:
+	if room % CHAPTER_WAVES:
+		return
+	var c := chapter_of(room)
+	earn_star(c, 0)
+	if not wave_hurt:
+		earn_star(c, 1)
+	if c % 2 == 0 and chapter_from >= 0 and run_time - chapter_from <= star_secs(c):
+		earn_star(c, 2)
+
+
+## A dash just landed after touching n enemies.
+func chapter_dash(n: int) -> void:
+	var c := chapter_of(room)
+	if c % 2 and n >= star_hits(c):
+		earn_star(c, 2)
+
+
+## Stars lit for the first time in this run, and what they paid.
+func run_new_stars() -> int:
+	return run_stars.filter(func(r: Array) -> bool: return r[2]).size()

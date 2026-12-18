@@ -191,11 +191,24 @@ static func merge(mine: Dictionary, theirs: Dictionary, theirs_newer: bool, firs
 			if v is float or v is int:
 				st[k] = maxf(float(st.get(k, 0)) if st.get(k) is float or st.get(k) is int else 0.0, float(v))
 		out.stats = st
+	# Chapter stars only light up, so both sides' stars are kept.
+	if other.get("stars") is Array:
+		var lit: Array = out.get("stars") if out.get("stars") is Array else []
+		for i in other.stars.size():
+			while lit.size() <= i:
+				lit.append(0)
+			lit[i] = _bits(lit[i]) | _bits(other.stars[i])
+		out.stars = lit
 	if other.get("capsule") is Dictionary and out.get("capsule") is Dictionary:
 		var d: Variant = other.capsule.get("draws")
 		if d is float or d is int:
 			out.capsule.draws = maxf(float(out.capsule.get("draws", 0)), float(d))
 	return out
+
+
+## A chapter's star bits from a save, 0 when broken.
+static func _bits(v: Variant) -> int:
+	return int(v) & 7 if (v is float or v is int) and v >= 0 and v < 8 and v == floorf(v) else 0
 
 
 # The API the game calls

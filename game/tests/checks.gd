@@ -676,6 +676,7 @@ func _ready() -> void:
 	_workshop()
 	_heroes()
 	_builds()
+	_chapters()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
@@ -1879,4 +1880,132 @@ func _builds() -> void:
 	g.begin_run()
 	expect("the very first run skips the boons", g.mode == "play" and g.plays == 1)
 	drop(g)
+	clear()
+
+
+## Chapter goals: which goal lights when, the one-time coins, saving, broken saves, and a fight that runs the same.
+func _chapters() -> void:
+	clear()
+	# A save from before chapters.
+	put(SAVE, "{\"bank\":120,\"owned\":[0],\"hero\":0,\"best\":3,\"high\":500,\"sound\":true,\"music\":true}")
+	var g := fresh()
+	expect("an old save has no stars", g.stars.size() == g.CHAPTERS and not g.stars.any(func(b: int) -> bool: return b != 0) and g.bank == 120)
+	expect("the first goal is chapter 1's boss", g.next_goal() == [1, 0] and g.chapter_of(1) == 1 and g.chapter_of(5) == 1 and g.chapter_of(6) == 2 and g.chapter_of(0) == 1)
+	drop(g)
+	# The boss of chapter 1, without a scratch.
+	g = _at(5)
+	g.boss = true
+	g.wave_hurt = false
+	var bank0: int = g.bank
+	var earned0: int = g.earned
+	g.rest_now()
+	expect("a clean chapter boss lights two stars", g.star_bits(1) == 3 and g.run_stars.size() == 2)
+	expect("each new star pays its coins once", g.bank - bank0 >= 2 * g.STAR_GOLD and g.earned - earned0 == g.bank - bank0)
+	expect("two notes queue one after the other", g.star_notes.size() == 2 and is_equal_approx(g.star_notes[1].at - g.star_notes[0].at, g.STAR_NOTE_TIME))
+	var paid: int = g.bank
+	g.chapter_clear()
+	g.earn_star(1, 0)
+	expect("the same goal again pays nothing", g.bank == paid and g.run_stars.size() == 2 and g.star_notes.size() == 2)
+	expect("the result counts two new stars", g.run_new_stars() == 2)
+	# One dash that hits three, in chapter 1.
+	g.room = 3
+	g.chapter_dash(2)
+	expect("two hits are not enough", g.star_bits(1) == 3)
+	g.chapter_dash(3)
+	expect("a dash that hits three lights the third star", g.star_bits(1) == 7 and g.bank == paid + g.STAR_GOLD)
+	drop(g)
+	g = fresh()
+	expect("stars survive a restart", g.star_bits(1) == 7 and g.star_count(1) == 3 and g.read_json(SAVE).stars[0] == 7)
+	expect("the next goal moves on", g.next_goal() == [2, 0])
+	g.best = 12
+	expect("and back to the first one missing up to the furthest chapter", g.next_goal() == [2, 0] and g.next_goal_line().contains("챕터 2"))
+	drop(g)
+	# A boss that cost a heart, and the time goal of an even chapter.
+	g = _at(10)
+	g.boss = true
+	g.wave_hurt = true
+	g.chapter_from = 10.0
+	g.run_time = 10.0 + g.star_secs(2) + 1
+	g.chapter_clear()
+	expect("a hurt boss lights only the first star, too slow lights no third", g.star_bits(2) == 1)
+	g.run_stars = []
+	g.run_time = 10.0 + g.star_secs(2) - 1
+	g.chapter_clear()
+	expect("in time lights the third star of an even chapter", g.star_bits(2) == 5)
+	g.run_stars = []
+	g.chapter_dash(9)
+	expect("even chapters have no dash goal", g.star_bits(2) == 5)
+	g.room = 15
+	g.chapter_from = -1.0
+	g.run_time = 1.0
+	g.wave_hurt = false
+	g.chapter_clear()
+	expect("a chapter not played from its start has no time star", g.star_bits(3) == 3)
+	g.room = 7
+	g.chapter_clear()
+	expect("only the fifth wave ends a chapter", g.star_bits(2) == 5)
+	var was: int = g.bank
+	g.run_kit = {"daily": g.daily_today()}
+	g.room = 20
+	g.chapter_clear()
+	expect("daily runs light no stars", g.star_bits(4) == 0 and g.bank == was)
+	g.run_kit = {}
+	g.first = true
+	g.chapter_clear()
+	expect("nor does the first dash of a first run", g.star_bits(4) == 0)
+	g.start({})
+	expect("a new run starts with no stars of its own", g.run_stars.is_empty() and g.star_notes.is_empty() and g.chapter_from == 0.0)
+	g.first = false
+	g.room = 20
+	g.chapter_from = -1.0
+	g.chapter_clear()
+	expect("past chapters keep their stars", g.star_bits(1) == 7 and g.star_bits(2) == 5 and g.star_bits(4) == 3)
+	g.room = g.CHAPTERS * g.CHAPTER_WAVES + 5
+	g.chapter_clear()
+	expect("chapters past the last are not kept", g.stars.size() == g.CHAPTERS)
+	g.stars.fill(7)
+	g.best = 999
+	expect("every star lit leaves no next goal", g.next_goal() == [0, 0] and g.next_goal_line() == "모든 별을 모았어요")
+	drop(g)
+	# Broken values read as no star.
+	put(SAVE, "{\"bank\":5,\"stars\":[7,\"x\",-1,9,2.5,3,null,{}]}")
+	g = fresh()
+	expect("broken stars read as none", g.stars.slice(0, 8) == [7, 0, 0, 0, 0, 3, 0, 0] and g.stars.size() == g.CHAPTERS and g.bank == 5)
+	drop(g)
+	put(SAVE, "{\"bank\":5,\"stars\":\"lots\"}")
+	g = fresh()
+	expect("stars that are not a list read as none", g.stars.size() == g.CHAPTERS and g.star_bits(1) == 0 and g.next_goal() == [1, 0])
+	drop(g)
+	var many := []
+	many.resize(40)
+	many.fill(7)
+	put(SAVE, JSON.stringify({"stars": many}))
+	g = fresh()
+	expect("a list too long is cut", g.stars.size() == g.CHAPTERS)
+	drop(g)
+	# Two devices: stars from both are kept.
+	var merged: Dictionary = load("res://src/online.gd").merge({"stars": [1, 4, "x"]}, {"stars": [2, 0, 1, 6]}, true, false)
+	expect("a cloud merge keeps the stars of both", merged.stars == [3, 4, 1, 6])
+	# The fight is the same whether a run lights stars or not.
+	clear()
+	var logs := []
+	var lit := []
+	for full in [false, true]:
+		g = fresh()
+		g.hero = 2
+		g.start({})
+		if full:
+			g.stars.fill(7)
+		g.levels = [0, 5, 4, 5, 0, 2, 0, 4, 1, 4, 3, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+		g.room = 3
+		g.rank = 7
+		g.first = false
+		g.bank = 500
+		g.next_wave()
+		logs.append(g.play(2400, true, null, null))
+		lit.append(g.run_new_stars())
+		drop(g)
+		clear()
+	expect("the run reached chapter goals", lit[0] > 0 and lit[1] == 0)
+	expect("a run that lights stars fights exactly the same", logs[0] == logs[1])
 	clear()

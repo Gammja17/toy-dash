@@ -1613,6 +1613,7 @@ func _hud(route: Array[Seg]) -> void:
 		else:
 			panel_box(83, top, 254, 39, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 19, 16, msg.col)
+	star_toast()
 	for c in crowns:
 		pen.save()
 		pen.alpha = clampf((.8 - c.t) / .25, 0, 1)

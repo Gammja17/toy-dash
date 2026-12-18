@@ -70,6 +70,9 @@ func start(kit := {}) -> void:
 	earned = 0
 	run_dia = 0
 	run_time = 0
+	run_stars = []
+	chapter_from = -1.0
+	star_notes = []
 	levels.fill(0)
 	perks = []
 	evolved = []
@@ -156,6 +159,8 @@ func next_wave() -> void:
 	mode = "play"
 	room += 1
 	wave_hurt = false
+	if room % CHAPTER_WAVES == 1:
+		chapter_from = run_time
 	online.log_event("wave_reached", {"wave": room})
 	mission("wave", room, true)
 	# Each hero's first trip to wave 10 pays once.
@@ -471,6 +476,8 @@ func rest_now() -> void:
 	if boss and not first:
 		chest_due = true
 		boss_took = clock - wave_from
+	if boss:
+		chapter_clear()
 	# A wave cleared without a scratch pays a little extra.
 	if not wave_hurt and not first:
 		clean_waves += 1
@@ -2586,6 +2593,7 @@ func _land() -> void:
 		chime([784, 988, 1175, 1568], .05, .04)
 		buzz(40)
 	var n := dash.contacts
+	chapter_dash(n)
 	if n > 1:
 		pierce_sound(n)
 		var had := score

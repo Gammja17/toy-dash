@@ -585,6 +585,23 @@ var daily_wins := 0
 var feats_paid: Array = []
 var trail_style := 0
 var trails_owned: Array = [0]
+## Chapters: five waves each, the fifth a boss. Each chapter has three goals and each goal reached is a star,
+## kept per chapter as bits (1 the boss, 2 the boss without losing a heart, 4 the third goal). Saved as "stars".
+## The first time a star lights it pays coins once. Nothing here touches the fight and nothing draws from rnd.
+const CHAPTER_WAVES := 5
+const CHAPTERS := 20
+const STAR_GOLD := 20
+## The third goal: odd chapters ask for one dash that hits this many, even ones for the chapter in this many
+## seconds of fight time, by chapter (2, 4, 6 ...), the last one for every later even chapter.
+const STAR_HITS := [3, 4, 5, 5, 6, 6]
+const STAR_SECS := [120, 130, 150, 170]
+const STAR_NOTE_TIME := 2.2
+var stars: Array = []
+## Goals reached in this run as [chapter, goal, new], the run time its chapter began (-1 when this run came in
+## part way through it), and the star notes waiting to show.
+var run_stars: Array = []
+var chapter_from := -1.0
+var star_notes: Array = []
 
 # Clocks: ui_time always runs, clock stops while aiming, time only runs in the field
 var ui_time := 0.0
@@ -1035,9 +1052,15 @@ func load_save() -> void:
 	levels = []
 	levels.resize(LIMIT.size())
 	levels.fill(0)
+	stars = []
+	stars.resize(CHAPTERS)
+	stars.fill(0)
 	var v: Variant = read_json(save_path)
 	if not v is Dictionary:
 		return
+	if v.get("stars") is Array:
+		for i in mini(v.stars.size(), CHAPTERS):
+			stars[i] = whole(v.stars[i]) if whole(v.stars[i]) < 8 else 0
 	bank = whole(v.get("bank"))
 	dia = whole(v.get("dia"))
 	account = "google" if v.get("login") == "google" else "guest"
@@ -1152,6 +1175,7 @@ func save() -> void:
 	data.trails = trails_owned
 	data.trail = trail_style
 	data.heroes = hero_best
+	data.stars = stars
 	if mission_day > 0:
 		data.missions = {"day": mission_day, "got": mission_got, "paid": mission_paid}
 	if daily_day > 0:

@@ -219,6 +219,7 @@ func home_ui() -> void:
 	button(85, 300, 250, 250, open_shop)
 	pen.text(CAST[hero][0], 210, 566, 28, WHITE)
 	pen.text(CAST[hero][3], 210, 598, 16, CREAM)
+	chapter_row(626)
 	icon_button(50, 690, "play", go_ready, "탐험 시작", 320, true)
 	daily_today()
 	_feat_switch()
@@ -2269,20 +2270,20 @@ func _result() -> void:
 		if not cheered:
 			cheered = true
 			chime([523, 659, 784, 1046, 1318], .08, .05)
-	pen.text("%d 점" % score, 210, 300, 41, GOLD)
+	pen.text("%d 점" % score, 210, 294, 41, GOLD)
 	var at := board_place()
 	var today: Dictionary = run_kit.get("daily", {})
 	var line := "오늘 최고 %s점" % commas(maxi(score, daily_best)) if today.size() else "최고 %d점     최고 웨이브 %d" % [maxi(score, high), best]
 	if at.size():
 		line = "%d위%s     " % [at.rank, " 신기록" if at.record else ""] + line
-	pen.text(line, 210, 347, 16, CREAM)
+	pen.text(line, 210, 332, 16, CREAM)
 	var counts := ["처치 %d" % kills, "돌진 %d" % swipes]
 	if run_elites:
 		counts.append("왕관 %d" % run_elites)
 	if dodges:
 		counts.append("회피 %d" % dodges)
 	counts.append("최고 %d콤보" % record)
-	fit(("    " if counts.size() > 3 else "     ").join(counts), 210, 392, 17, 380, WHITE, "center")
+	fit(("    " if counts.size() > 3 else "     ").join(counts), 210, 361, 17, 380, WHITE, "center")
 	var bits := ["전투 %.1f초" % run_time]
 	if clean_waves:
 		bits.append("무사 통과 %d" % clean_waves)
@@ -2294,26 +2295,36 @@ func _result() -> void:
 	if run_dia:
 		bits.append("다이아 +%d" % run_dia)
 	var line2 := ("    " if bits.size() > 2 else "     ").join(bits)
-	fit(line2, 210, 426, 16, 380, ICE, "center")
+	fit(line2, 210, 387, 16, 380, ICE, "center")
 	if today.size() and not demise.size():
-		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 466, 16, GOLD)
+		pen.text("오늘의 도전  %s" % ("성공" if room >= today.goal else "웨이브 %d까지" % today.goal), 210, 413, 16, GOLD)
 	if demise.size():
-		pen.text("%s에 쓰러졌어요" % demise.why, 210, 466, 16, RED)
+		pen.text("%s에 쓰러졌어요" % demise.why, 210, 413, 16, RED)
 	if run_missions:
 		var busy: bool = demise.size() > 0 or today.size() > 0
-		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, 490 if busy else 466, 15, GOLD)
-	icon_button(70, 514, "retry", again, "한 번 더", 280, true)
-	icon_button(152, 584, "home", go_home)
-	icon_button(220, 584, "rank", open_board)
+		pen.text("오늘의 임무 %d개 완료  +%d 코인" % [run_missions, run_missions * MISSION_GOLD], 210, 434 if busy else 413, 15, GOLD)
+	if not today.size():
+		_chapter_result(452)
+	if evolved.size():
+		fit("진화  " + "   ".join(evolved.map(func(i: int) -> String: return EVOLVE[i][2])), 210, 534, 15, 380, "#ffb35c", "center")
+	icon_button(70, 558, "retry", again, "한 번 더", 280, true)
+	# With coins for a workshop talent, a way there sits beside home and ranking.
+	var shop := talent_ready()
+	icon_button(90 if shop else 152, 622, "home", go_home)
+	icon_button(150 if shop else 220, 622, "rank", open_board)
+	if shop:
+		icon_button(210, 622, 5, open_workshop, "공방", 120)
+		pen.disc(322, 626, 7, "#ff6b5e")
+		pen.ring(322, 626, 7, "#0b2420", 2)
 	if at.size():
 		var tip := ""
 		if at.next.size():
 			tip = "%d위 %s까지 %d점" % [at.rank - 1, at.next.name, at.next.score - score + 1]
 		elif board_list(board_run.daily).size() > 1:
 			tip = "지금 1위예요. 자리를 지켜 보세요"
-		fit(tip, 210, 696, 18, 330, ICE, "center")
-	pen.text(feat_line(), 210, 670, 15, ICE if feats_ready() else CREAM)
-	pen.text("보유 %d 코인     다이아 %d" % [bank, dia], 210, 728, 18, GOLD)
+		fit(tip, 210, 712, 18, 330, ICE, "center")
+	pen.text(feat_line(), 210, 688, 15, ICE if feats_ready() else CREAM)
+	pen.text("보유 %d 코인     다이아 %d" % [bank, dia], 210, 738, 18, GOLD)
 
 
 # Drawn over a frozen fight
@@ -2712,4 +2723,88 @@ func touch_art() -> void:
 	pen.ring(ripple.x, ripple.y, 7 + 24 * u, CREAM, 2)
 	for j in 5:
 		glint(ripple.x + cos(j * 1.257) * u * 44, ripple.y + sin(j * 1.257) * u * 44, 5, GOLD)
+	pen.restore()
+
+
+# Chapter stars
+
+## The three stars of chapter c, centred on x. A star lit for the first time in this run twinkles.
+func star_row(c: int, x: float, y: float, r: float) -> void:
+	var bits := star_bits(c)
+	for k in 3:
+		var on := bits & 1 << k
+		var sx := x + (k - 1) * r * 2.5
+		star(sx, y, r, 0, GOLD if on else "#35544b", "#7a4c14" if on else "#1d3530")
+		if on and run_stars.any(func(s: Array) -> bool: return s[0] == c and s[1] == k and s[2]):
+			glint(sx + r * .8, y - r * .8, r * (.3 + .25 * sin(ui_time * 5 + k)), WHITE)
+
+
+## The next goal in one short line.
+func next_goal_line() -> String:
+	var goal := next_goal()
+	return "챕터 %d  %s" % [goal[0], goal_line(goal[0], goal[1])] if goal[0] else "모든 별을 모았어요"
+
+
+## The lobby's chapter row: the chapter of the next goal, its stars and the goal.
+func chapter_row(y: float) -> void:
+	var goal := next_goal()
+	var c: int = goal[0] if goal[0] else CHAPTERS
+	panel_box(45, y, 330, 42, 14, "#0d1f23a6", "#ffffff22")
+	var label := "챕터 %d" % c
+	pen.text(label, 62, y + 21, 17, WHITE, "left")
+	# The stars follow the label, so a two-digit chapter still fits.
+	var mid := 62 + pen.measure(label, 17) + 38
+	star_row(c, mid, y + 20, 8.5)
+	fit("다음  " + goal_line(c, goal[1]) if goal[0] else "모든 별을 모았어요", mid + 42, y + 21, 15, 320 - mid, CREAM)
+
+
+## The result's chapter panel: stars from this run, or else the stars of the next goal's chapter, and the next goal.
+func _chapter_result(y: float) -> void:
+	panel_box(19, y, 382, 60, 14, "#0d1f23a6", "#ffffff22")
+	var fresh := run_new_stars()
+	if run_stars.size():
+		pen.text("이번 판 별", 36, y + 20, 16, WHITE, "left")
+		var n := mini(run_stars.size(), 8)
+		for i in n:
+			var s: Array = run_stars[i]
+			star(132 + i * 23, y + 19, 9, 0, GOLD if s[2] else "#c9b27a", "#7a4c14")
+			if s[2]:
+				glint(139 + i * 23, y + 12, 9 * (.3 + .25 * sin(ui_time * 5 + i)), WHITE)
+		if fresh:
+			fit("새 별 +%d 코인" % (fresh * STAR_GOLD), 386, y + 20, 15, 120, GOLD, "right")
+	else:
+		var goal := next_goal()
+		var c: int = goal[0] if goal[0] else CHAPTERS
+		var label := "챕터 %d" % c
+		pen.text(label, 36, y + 20, 16, WHITE, "left")
+		star_row(c, 36 + pen.measure(label, 16) + 40, y + 19, 9)
+		fit("이번 판 별 없음", 386, y + 20, 15, 160, CREAM, "right")
+	fit("다음 목표: " + next_goal_line(), 210, y + 43, 15, 360, ICE, "center")
+
+
+## A short note over the fight when a star lights for the first time. Only the picture: time runs on.
+func star_toast() -> void:
+	while star_notes.size() and ui_time - star_notes[0].at >= STAR_NOTE_TIME:
+		star_notes.pop_front()
+	if star_notes.is_empty() or drag:
+		return
+	var o: Dictionary = star_notes[0]
+	var u: float = ui_time - o.at
+	if u < 0:
+		return
+	# Below the fence, clear of the fight and of the notes at the top.
+	var y := 730.0
+	pen.save()
+	pen.alpha = clampf(minf(u / .18, (STAR_NOTE_TIME - u) / .3), 0, 1)
+	pen.translate(0, 10 * (1 - smooth(u / .18)))
+	panel_box(60, y, 300, 48, 14, "#11291ef5", "#ffffff22")
+	star(88, y + 24, 13 * (1 + .25 * sin(PI * clampf(u / .4, 0, 1))), 0, GOLD, "#7a4c14")
+	pen.text("별 획득  챕터 %d" % o.c, 112, y + 15, 13, GOLD, "left")
+	fit(goal_line(o.c, o.k), 112, y + 34, 15, 160, WHITE)
+	pen.text("+%d" % STAR_GOLD, 344, y + 24, 16, GOLD, "right")
+	pen.save()
+	pen.translate(331 - pen.measure("+%d" % STAR_GOLD, 16), y + 24)
+	pen.scale(.36, .36)
+	icon("gold", 0, 0, GOLD)
+	pen.restore()
 	pen.restore()
