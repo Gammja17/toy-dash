@@ -34,23 +34,37 @@ func _ready() -> void:
 	if OS.is_debug_build() and OS.has_feature("pc"):
 		_debug_panel()
 	if OS.has_feature("web"):
-		_fetch_capsule_art()
+		# A 120 Hz phone would otherwise draw every frame twice as often and run hot. 60 is smooth for this game.
+		Engine.max_fps = 60
+		_fetch_more_art()
 
 
-## The capsule show's art is the largest part of the game and only the capsule screen uses it, so on the web it
-## is left out of the first download (tools/publish.cjs) and fetched from the same folder once the game is up.
-func _fetch_capsule_art() -> void:
+## Enemies, effects and the capsule show are most of the game's pictures and none of them is on the title or in the
+## lobby, so on the web they are left out of the first download (tools/publish.cjs) and fetched from the same folder
+## while the player is still there. A run that is asked for before they arrive waits for them (screens.gd).
+func _fetch_more_art(tries := 0) -> void:
+	more_ready = false
 	var page: Variant = JavaScriptBridge.eval("location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '')", true)
 	if not page is String:
+		more_ready = true
 		return
 	var fetch := HTTPRequest.new()
-	fetch.download_file = "user://capsule.pck"
+	fetch.download_file = MORE_FILE
+	# It reads one piece a frame, 64 KB unless told otherwise, which made 16 MB take minutes on a slow phone.
+	fetch.download_chunk_size = 1 << 22
 	add_child(fetch)
+	more_get = fetch
 	fetch.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
-			ProjectSettings.load_resource_pack("user://capsule.pck", false)
-		fetch.queue_free())
-	fetch.request((page as String) + "capsule.pck")
+		more_get = null
+		fetch.queue_free()
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and ProjectSettings.load_resource_pack(MORE_FILE, false):
+			more_arrived()
+		elif tries < 5:
+			get_tree().create_timer(2.0 + tries * 2).timeout.connect(_fetch_more_art.bind(tries + 1))
+		else:
+			more_failed = true)
+	if fetch.request((page as String) + "more.pck") != OK:
+		more_failed = true
 
 
 ## The sliders for the cartoon light get a real window next to the game.
@@ -189,6 +203,7 @@ func paint() -> void:
 		"pause", "lost": camp_menu()
 		_: _fight(guide)
 	touch_art()
+	more_card()
 	pen.restore()
 	pen.finish()
 
@@ -373,32 +388,68 @@ func _dash_ring() -> void:
 	var n := slots()
 	var r := dash_radius() + 2
 	var gap := 7.0 / r
-	var step := TAU / n
 	var cx := p.x
 	var cy := p.y + 14
-	var piece := func(i: int, fill: float, outer: Color, inner: Color, lift := 0.0) -> void:
-		var a0 := PI / 2 + i * step + gap / 2
-		var a1 := a0 + (step - gap) * fill
-		var k := maxi(3, ceili(24 * (a1 - a0) / step))
-		var points := PackedVector2Array()
-		var colors := PackedColorArray()
-		for j in k + 1:
-			var a := a0 + (a1 - a0) * j / k
-			points.append(Vector2(cx + cos(a) * (r + 4), cy + lift + sin(a) * (r + 4) * DEPTH))
-			points.append(Vector2(cx + cos(a) * (r - 4), cy + lift + sin(a) * (r - 4) * DEPTH))
-			colors.append(outer)
-			colors.append(inner)
-		pen.strip(points, colors)
 	for i in n:
-		piece.call(i, 1, Color(.03, .1, .13, .2), Color(.03, .1, .13, .2), 1.5)
-		piece.call(i, 1, Color(.03, .1, .13, .42), Color(.1, .2, .22, .3))
+		_dash_piece(n, r, gap, i, 1, RING_SHADOW, RING_SHADOW, cx, cy, 1.5)
+		_dash_piece(n, r, gap, i, 1, RING_DIM, RING_DIM_IN, cx, cy)
 		if i < charges:
-			piece.call(i, 1, Color("#33cfa6"), Color("#c8fff0"))
+			_dash_piece(n, r, gap, i, 1, RING_ON, RING_ON_IN, cx, cy)
 			if i == charges - 1 and charge_pulse > 0:
 				var w := Color(1, 1, 1, .85 * charge_pulse / .16)
-				piece.call(i, 1, w, w)
+				_dash_piece(n, r, gap, i, 1, w, w, cx, cy)
 		elif i == charges and refill > 0:
-			piece.call(i, minf(1, refill / delay()), Color(.47, .72, .7, .75), Color(.75, .92, .9, .75))
+			_dash_piece(n, r, gap, i, minf(1, refill / delay()), RING_FILL, RING_FILL_IN, cx, cy)
+
+
+const RING_SHADOW := Color(.03, .1, .13, .2)
+const RING_DIM := Color(.03, .1, .13, .42)
+const RING_DIM_IN := Color(.1, .2, .22, .3)
+const RING_ON := Color("#33cfa6")
+const RING_ON_IN := Color("#c8fff0")
+const RING_FILL := Color(.47, .72, .7, .75)
+const RING_FILL_IN := Color(.75, .92, .9, .75)
+
+
+## One piece of the dash ring, outer colour on its rim and inner on its inside. A whole piece never changes shape, so
+## it is kept as a mesh round the middle (one colour: white, tinted when drawn) and only moved with the hero.
+func _dash_piece(n: int, r: float, gap: float, i: int, fill: float, outer: Color, inner: Color, cx: float, cy: float, lift := 0.0) -> void:
+	var step := TAU / n
+	var a0 := PI / 2 + i * step + gap / 2
+	var a1 := a0 + (step - gap) * fill
+	var k := maxi(3, ceili(24 * (a1 - a0) / step))
+	var one := outer == inner
+	if fill == 1:
+		var key := [n, r, gap, i, lift, Color.WHITE if one else outer, Color.WHITE if one else inner]
+		var mesh := pen.kept_mesh(key)
+		if not mesh.is_valid():
+			var points := PackedVector2Array()
+			var colors := PackedColorArray()
+			for j in k + 1:
+				var a := a0 + (a1 - a0) * j / k
+				points.append(Vector2(cos(a) * (r + 4), lift + sin(a) * (r + 4) * DEPTH))
+				points.append(Vector2(cos(a) * (r - 4), lift + sin(a) * (r - 4) * DEPTH))
+				colors.append(Color.WHITE if one else outer)
+				colors.append(Color.WHITE if one else inner)
+			var index := PackedInt32Array()
+			for j in range(0, points.size() - 2, 2):
+				index.append_array([j, j + 1, j + 2, j + 1, j + 3, j + 2])
+			mesh = pen.keep_mesh(key, index, points, colors)
+		pen.mesh_raw(mesh, Transform2D(0, Vector2(cx, cy)), outer if one else Color.WHITE)
+		return
+	var points := PackedVector2Array()
+	var colors := PackedColorArray()
+	for j in k + 1:
+		var a := a0 + (a1 - a0) * j / k
+		points.append(Vector2(cx + cos(a) * (r + 4), cy + lift + sin(a) * (r + 4) * DEPTH))
+		points.append(Vector2(cx + cos(a) * (r - 4), cy + lift + sin(a) * (r - 4) * DEPTH))
+		colors.append(outer)
+		colors.append(inner)
+	pen.strip(points, colors)
+
+
+const BLADE := [Vector2(39, 0), Vector2(18, 22), Vector2(-18, 30), Vector2(-48, 21), Vector2(-10, 20), Vector2(11, 15)]
+const BLADE_LIT := [Vector2(39, 0), Vector2(16, 18), Vector2(-17, 26), Vector2(-38, 23), Vector2(-10, 22), Vector2(14, 15)]
 
 
 func _blade_fan(col: String) -> void:
@@ -415,8 +466,8 @@ func _blade_fan(col: String) -> void:
 		pen.save()
 		pen.scale(1, side)
 		if dash:
-			pen.poly([39, 0, 18, 22, -18, 30, -48, 21, -10, 20, 11, 15], col)
-			pen.poly([39, 0, 16, 18, -17, 26, -38, 23, -10, 22, 14, 15], WHITE)
+			pen.kept_shape("blade", BLADE, Transform2D.IDENTITY, col)
+			pen.kept_shape("blade_lit", BLADE_LIT, Transform2D.IDENTITY, WHITE)
 			pen.poly([0, 17, -41, 14, -59, 8, -26, 10], GOLD)
 		else:
 			glint(0, 27, 6, CREAM)
@@ -654,48 +705,56 @@ func tg_lane(a: Pt, b: Pt, half: float, c: float) -> void:
 	pen.translate(a.x, a.y)
 	pen.rotate(atan2(b.y - a.y, b.x - a.x))
 	pen.shader(tg_look.get_rid())
-	_tg_strip("lane_start", cell, [0.0, near], 0, near, d, half, q, false)
+	_tg_strip("lane_start", cell, PackedFloat64Array([0.0, near]), 0, near, d, half, q, false)
 	if d - far > near:
-		var cuts: Array = [near, d - far, near + .25 * wide, d - far - .25 * wide, (near + d - far) / 2]
+		var cuts := PackedFloat64Array([near, d - far])
+		for v: float in [near + .25 * wide, d - far - .25 * wide, (near + d - far) / 2]:
+			if v >= near and v <= d - far:
+				cuts.append(v)
 		var x := near + tile
 		while x < d - far:
 			cuts.append(x)
 			x += tile
-		cuts = cuts.filter(func(v: float) -> bool: return v >= near and v <= d - far)
 		cuts.sort()
 		_tg_strip("lane", cell, cuts, near, tile, d, half, q, true)
-	_tg_strip("lane_end", cell, [d - far, d], d - far, far, d, half, q, false)
+	_tg_strip("lane_end", cell, PackedFloat64Array([d - far, d]), d - far, far, d, half, q, false)
 	pen.shader(RID())
 	pen.restore()
 
 
 ## One piece of a lane as quads between the cuts. The piece's art starts again every `length` from `from`,
 ## bottom of the cell at the near end, top at the far end. Arrows on a middle tile fade where the tiles are cut.
-func _tg_strip(id: String, cell: int, cuts: Array, from: float, length: float, d: float, half: float, q: float, cut: bool) -> void:
+func _tg_strip(id: String, cell: int, cuts: PackedFloat64Array, from: float, length: float, d: float, half: float, q: float, cut: bool) -> void:
 	var sheet := tg_sheet(id)
 	var size := Vector2(sheet.get_width(), sheet.get_height())
 	var box := tg_part(id, cell)
-	var points := PackedVector2Array()
-	var uvs := PackedVector2Array()
-	var colors := PackedColorArray()
 	var o: Dictionary = TG[id]
+	var oh: float = o.h
+	var left := box.position.x / size.x
+	var right := (box.position.x + float(o.w)) / size.x
 	var fade: float = .25 * 2 * half
+	var first := cuts[0]
+	var last := cuts[cuts.size() - 1]
+	var alpha := pen.alpha
 	for i in cuts.size() - 1:
-		var x0: float = cuts[i]
-		var x1: float = cuts[i + 1]
+		var x0 := cuts[i]
+		var x1 := cuts[i + 1]
 		if x1 - x0 < .01:
 			continue
 		var n := floorf(((x0 + x1) / 2 - from) / length)
-		for x: float in [x0, x1, x1, x0]:
-			var side := -half if points.size() % 4 < 2 else half
-			var v: float = box.position.y + o.h * (1 - (x - from - n * length) / length)
-			var u: float = box.position.x + (0.0 if side < 0 else float(o.w))
-			points.append(Vector2(x, side))
-			uvs.append(Vector2(u, v) / size)
-			var show := clampf(minf(x - cuts[0], cuts[cuts.size() - 1] - x) / fade, 0, 1) if cut else 1.0
-			colors.append(Color(x / d, q, show, pen.alpha))
-	if points.size():
-		pen.quads(points, uvs, colors, sheet)
+		# Four corners: near and far on the left side, then far and near on the right.
+		var points := PackedVector2Array([Vector2(x0, -half), Vector2(x1, -half), Vector2(x1, half), Vector2(x0, half)])
+		var uvs := PackedVector2Array()
+		var colors := PackedColorArray()
+		uvs.resize(4)
+		colors.resize(4)
+		for j in 4:
+			var x := x0 if j == 0 or j == 3 else x1
+			var v: float = box.position.y + oh * (1 - (x - from - n * length) / length)
+			uvs[j] = Vector2(left if j < 2 else right, v / size.y)
+			var show := clampf(minf(x - first, last - x) / fade, 0, 1) if cut else 1.0
+			colors[j] = Color(x / d, q, show, alpha)
+		pen.quad(points, uvs, colors, sheet)
 
 
 ## The second delivery (slam, ring, link) comes with a light sheet. It gets the map cartoon light, which has no outline.

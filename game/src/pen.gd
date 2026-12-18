@@ -21,10 +21,21 @@ var _used := 0
 var _ci: RID
 var _xf := Transform2D.IDENTITY
 var _moved := false
-var _stack: Array = []
+## Saved states, kept in place so a save makes no new array.
+var _depth := 0
+var _saved_xf: Array[Transform2D] = []
+var _saved_alpha := PackedFloat64Array()
+var _saved_clipped: Array[bool] = []
+var _saved_clip: Array[Rect2] = []
 var _clip := Rect2()
 var _clipped := false
 var _material := RID()
+## How each open layer is set up, so a layer only starts when the look really changes.
+var _looks: Array[RID] = []
+var _cut_on: Array[bool] = []
+var _cuts: Array[Rect2] = []
+## The shader or the clip may have changed since the last thing drawn.
+var _dirty := true
 var _tones := {}
 var _circle := PackedVector2Array()
 var _arcs := {}
@@ -32,9 +43,15 @@ var _blank := PackedVector2Array()
 var _glow: Texture2D
 var _dot: ImageTexture
 var _fans := {}
+## Triangles for strip() and quads(), by point count.
+var _strips := {}
+var _quad_index := {}
 var _meshes := {}
 var _round := RID()
 var _kept: Array[RID] = []
+## Meshes kept for good under the caller's key: shapes that are drawn again and again.
+var _shapes := {}
+const _NONE := RID()
 
 
 func _init(root: RID) -> void:
@@ -64,10 +81,17 @@ func free_items() -> void:
 	for rid in _items:
 		RenderingServer.free_rid(rid)
 	_items.clear()
+	_looks.clear()
+	_cut_on.clear()
+	_cuts.clear()
+	_used = 0
 	_forget()
 	for rid in _kept:
 		RenderingServer.free_rid(rid)
 	_kept.clear()
+	for key in _shapes:
+		RenderingServer.free_rid(_shapes[key])
+	_shapes.clear()
 	RenderingServer.free_rid(_round)
 
 
@@ -119,12 +143,12 @@ func begin(origin: Vector2) -> void:
 	if _meshes.size() > KEEP:
 		_forget()
 	_used = 0
-	_stack.clear()
+	_depth = 0
 	_xf = Transform2D(0, origin)
 	alpha = 1.0
 	_clipped = false
 	_material = RID()
-	_layer()
+	_dirty = true
 
 
 func finish() -> void:
@@ -132,23 +156,50 @@ func finish() -> void:
 		RenderingServer.canvas_item_clear(_items[i])
 
 
-func _layer() -> void:
+## Called before anything is drawn. A new layer only starts when the shader or the clip really changed since the
+## last thing drawn; switching away and back with nothing drawn in between keeps the layer.
+func _open() -> void:
+	_dirty = false
+	if _used > 0:
+		var at := _used - 1
+		if _looks[at] == _material and _cut_on[at] == _clipped and (not _clipped or _cuts[at] == _clip):
+			return
 	if _used == _items.size():
 		var rid := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(rid, _root)
 		RenderingServer.canvas_item_set_draw_index(rid, _used)
 		RenderingServer.canvas_item_set_default_texture_filter(rid, RenderingServer.CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)
+		RenderingServer.canvas_item_set_clip(rid, false)
 		_items.append(rid)
+		_looks.append(RID())
+		_cut_on.append(false)
+		_cuts.append(Rect2())
 	_ci = _items[_used]
 	_used += 1
 	RenderingServer.canvas_item_clear(_ci)
-	RenderingServer.canvas_item_set_material(_ci, _material)
-	RenderingServer.canvas_item_set_clip(_ci, _clipped)
-	RenderingServer.canvas_item_set_custom_rect(_ci, _clipped, _clip)
+	_set_look(_used - 1)
 	_moved = true
 
 
+func _same(at: int) -> bool:
+	return _looks[at] == _material and _cut_on[at] == _clipped and (not _clipped or _cuts[at] == _clip)
+
+
+func _set_look(at: int) -> void:
+	var rid := _items[at]
+	if _looks[at] != _material:
+		RenderingServer.canvas_item_set_material(rid, _material)
+		_looks[at] = _material
+	# Set the clip every time: clearing a canvas item does not keep it.
+	RenderingServer.canvas_item_set_clip(rid, _clipped)
+	RenderingServer.canvas_item_set_custom_rect(rid, _clipped, _clip)
+	_cut_on[at] = _clipped
+	_cuts[at] = _clip
+
+
 func _sync() -> void:
+	if _dirty:
+		_open()
 	if _moved:
 		RenderingServer.canvas_item_add_set_transform(_ci, _xf)
 		_moved = false
@@ -168,18 +219,34 @@ func tone(value: Variant) -> Color:
 
 
 func save() -> void:
-	_stack.append([_xf, alpha, _clipped, _clip])
+	if _depth == _saved_xf.size():
+		_saved_xf.append(_xf)
+		_saved_alpha.append(alpha)
+		_saved_clipped.append(_clipped)
+		_saved_clip.append(_clip)
+	else:
+		_saved_xf[_depth] = _xf
+		_saved_alpha[_depth] = alpha
+		_saved_clipped[_depth] = _clipped
+		_saved_clip[_depth] = _clip
+	_depth += 1
 
 
 func restore() -> void:
-	var old: Array = _stack.pop_back()
-	_xf = old[0]
-	alpha = old[1]
-	_moved = true
-	if _clipped != old[2] or (_clipped and _clip != old[3]):
-		_clipped = old[2]
-		_clip = old[3]
-		_layer()
+	# One restore too many leaves everything as it is, as popping an empty list always did.
+	if _depth <= 0:
+		return
+	_depth -= 1
+	var xf := _saved_xf[_depth]
+	if xf != _xf:
+		_xf = xf
+		_moved = true
+	alpha = _saved_alpha[_depth]
+	var clipped := _saved_clipped[_depth]
+	if _clipped != clipped or (_clipped and _clip != _saved_clip[_depth]):
+		_clipped = clipped
+		_clip = _saved_clip[_depth]
+		_dirty = true
 
 
 func translate(x: float, y: float) -> void:
@@ -202,12 +269,12 @@ func clip(x: float, y: float, w: float, h: float) -> void:
 	var area := _xf * Rect2(x, y, w, h)
 	_clip = _clip.intersection(area) if _clipped else area
 	_clipped = true
-	_layer()
+	_dirty = true
 
 
 func shader(material: RID) -> void:
 	_material = material
-	_layer()
+	_dirty = true
 
 
 func rect(x: float, y: float, w: float, h: float, color: Variant) -> void:
@@ -282,10 +349,12 @@ func box(x: float, y: float, w: float, h: float, r: float, fill: Variant = null,
 	var at := Transform2D(0, Vector2(x, y))
 	if fill != null:
 		var key := Vector3(w, h, r)
-		if not _meshes.has(key):
+		var mesh: RID = _meshes.get(key, _NONE)
+		if not mesh.is_valid():
 			var points := round_shape(0, 0, w, h, r)
-			_meshes[key] = _build(_fan(points.size()), points)
-		_mesh(_meshes[key], at, fill)
+			mesh = _build(_fan(points.size()), points)
+			_meshes[key] = mesh
+		_mesh(mesh, at, fill)
 	if edge != null:
 		var key := Vector4(w, h, r, thick)
 		if not _meshes.has(key):
@@ -320,11 +389,80 @@ func poly(flat: Array, color: Variant) -> void:
 
 
 func shape(points: PackedVector2Array, color: Variant) -> void:
+	# A triangle or a simple four-sided shape is one primitive, which costs the renderer far less than a triangle list.
+	var n := points.size()
+	if n == 3 or n == 4:
+		var start := _fan_start(points)
+		if start >= 0:
+			_sync()
+			if start:
+				points = points.slice(start) + points.slice(0, start)
+			RenderingServer.canvas_item_add_primitive(_ci, points, PackedColorArray([tone(color)]), PackedVector2Array(), RID())
+			return
 	var index := Geometry2D.triangulate_polygon(points)
 	if index.is_empty():
 		return
 	_sync()
 	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, PackedColorArray([tone(color)]))
+
+
+## Where a fan of triangles can start so it covers exactly the shape: 0 when it bulges outward everywhere, the dent
+## when one corner of four points inward, -1 when it is flat or crosses itself.
+static func _fan_start(points: PackedVector2Array) -> int:
+	var n := points.size()
+	var outward := 0
+	var dent := -1
+	for i in n:
+		var a := points[i - 1]
+		var b := points[i]
+		var c := points[(i + 1) % n]
+		var turn := (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+		if turn == 0:
+			return -1
+		if turn > 0:
+			outward += 1
+	if outward == 0 or outward == n:
+		return 0
+	if n == 3 or outward == 2:
+		return -1
+	for i in n:
+		var a := points[i - 1]
+		var b := points[i]
+		var c := points[(i + 1) % n]
+		var turn := (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+		if (turn > 0) == (outward == 1):
+			dent = i
+	return dent
+
+
+## A filled shape that comes back again and again, kept as a mesh under key and placed with at.
+func kept_shape(key: Variant, points: Variant, at: Transform2D, color: Variant) -> void:
+	var mesh: RID = _shapes.get(key, RID())
+	if not mesh.is_valid():
+		points = PackedVector2Array(points)
+		var index := Geometry2D.triangulate_polygon(points)
+		if index.is_empty():
+			return
+		mesh = _build(index, points)
+		_shapes[key] = mesh
+	_mesh(mesh, at, color)
+
+
+## A mesh made by the caller and kept under key, or an empty RID the first time.
+func kept_mesh(key: Variant) -> RID:
+	return _shapes.get(key, RID())
+
+
+func keep_mesh(key: Variant, index: PackedInt32Array, points: PackedVector2Array, colors := PackedColorArray()) -> RID:
+	var mesh := _build(index, points, colors)
+	_shapes[key] = mesh
+	return mesh
+
+
+## A kept mesh with its own vertex colours times modulate, which the pen alpha does not touch, like strip().
+func mesh_raw(mesh: RID, at: Transform2D, modulate: Color) -> void:
+	_sync()
+	RenderingServer.canvas_item_add_mesh(_ci, mesh, at, modulate)
 
 
 func shaded(points: PackedVector2Array, colors: PackedColorArray) -> void:
@@ -339,10 +477,13 @@ func shaded(points: PackedVector2Array, colors: PackedColorArray) -> void:
 ## Cheaper than shaded() because nothing has to be triangulated.
 func strip(points: PackedVector2Array, colors: PackedColorArray) -> void:
 	_sync()
-	var index := PackedInt32Array()
-	for i in range(0, points.size() - 2, 2):
-		index.append_array([i, i + 1, i + 2, i + 1, i + 3, i + 2])
-	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, colors)
+	var n := points.size()
+	if not _strips.has(n):
+		var index := PackedInt32Array()
+		for i in range(0, n - 2, 2):
+			index.append_array([i, i + 1, i + 2, i + 1, i + 3, i + 2])
+		_strips[n] = index
+	RenderingServer.canvas_item_add_triangle_array(_ci, _strips[n], points, colors)
 
 
 func stroke(points: PackedVector2Array, color: Variant, w: float, closed := false) -> void:
@@ -380,6 +521,22 @@ func line(x: float, y: float, a: float, b: float, color: Variant, w := 1.0) -> v
 		RenderingServer.canvas_item_add_line(_ci, from - way * w / 2, to + way * w / 2, tone(color), w)
 		return
 	convex(capsule(from, to, w / 2), color)
+
+
+## Where line() puts a thin line's ends, for lines that never move: empty when there is nothing to draw.
+func line_ends(x: float, y: float, a: float, b: float, w: float) -> Array:
+	var from := Vector2(x, y)
+	var to := Vector2(a, b)
+	var way := (to - from).normalized()
+	if way == Vector2.ZERO:
+		return []
+	return [from - way * w / 2, to + way * w / 2]
+
+
+## A thin line between ends from line_ends.
+func line_raw(from: Vector2, to: Vector2, color: Variant, w: float) -> void:
+	_sync()
+	RenderingServer.canvas_item_add_line(_ci, from, to, tone(color), w)
 
 
 func capsule(from: Vector2, to: Vector2, r: float) -> PackedVector2Array:
@@ -498,6 +655,15 @@ func part(texture: Texture2D, from: Rect2, x: float, y: float, w: float, h: floa
 	RenderingServer.canvas_item_add_texture_rect_region(_ci, Rect2(x, y, w, h), texture.get_rid(), from, tone(tint))
 
 
+## A picture placed by its own transform on top of the current one, which saves a save, a few moves and a restore.
+func part_at(texture: Texture2D, from: Rect2, at: Transform2D, to: Rect2, tint := Color.WHITE) -> void:
+	if _dirty:
+		_open()
+	RenderingServer.canvas_item_add_set_transform(_ci, _xf * at)
+	RenderingServer.canvas_item_add_texture_rect_region(_ci, to, texture.get_rid(), from, tone(tint))
+	_moved = true
+
+
 func textured(points: PackedVector2Array, uvs: PackedVector2Array, texture: Texture2D, tint: Color) -> void:
 	_sync()
 	var index := PackedInt32Array()
@@ -506,13 +672,22 @@ func textured(points: PackedVector2Array, uvs: PackedVector2Array, texture: Text
 	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, PackedColorArray([tint]), uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
 
 
+## One quad with a colour at every corner, drawn as a primitive: far cheaper for the renderer than a triangle list.
+func quad(points: PackedVector2Array, uvs: PackedVector2Array, colors: PackedColorArray, texture: Texture2D) -> void:
+	_sync()
+	RenderingServer.canvas_item_add_primitive(_ci, points, colors, uvs, texture.get_rid())
+
+
 ## Quads, four corners each, with a colour at every corner. A shader may read those colours as data.
 func quads(points: PackedVector2Array, uvs: PackedVector2Array, colors: PackedColorArray, texture: Texture2D) -> void:
 	_sync()
-	var index := PackedInt32Array()
-	for i in range(0, points.size(), 4):
-		index.append_array([i, i + 1, i + 2, i, i + 2, i + 3])
-	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
+	var n := points.size()
+	if not _quad_index.has(n):
+		var index := PackedInt32Array()
+		for i in range(0, n, 4):
+			index.append_array([i, i + 1, i + 2, i, i + 2, i + 3])
+		_quad_index[n] = index
+	RenderingServer.canvas_item_add_triangle_array(_ci, _quad_index[n], points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
 
 
 func measure(t: String, n: float) -> float:

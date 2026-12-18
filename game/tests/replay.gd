@@ -83,7 +83,9 @@ func _auto(i: int) -> void:
 	var m := i % 26
 	if m == 0:
 		if mode == "pick" and ui_time - reveal > .5 and choices.size():
-			_down = [210, 294 + 116 * ((i / 26) % choices.size()) + 50]
+			var n := (i / 26) % choices.size()
+			var at := card_spot(n, choices.size()) + Vector2(86, 113) if choices[0] >= 0 else Vector2(210, 344 + 116 * n)
+			_down = [at.x, at.y]
 		elif mode == "revive":
 			_down = [270, 505]
 		elif mode == "play" or mode == "rest":

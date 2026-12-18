@@ -355,6 +355,8 @@ func open_daily() -> void:
 
 
 func begin_daily() -> void:
+	if not more_or_wait(begin_daily):
+		return
 	sample("handleCoins", .12)
 	plays += 1
 	start({"daily": daily_today()})
@@ -474,7 +476,65 @@ func _gear_roll() -> void:
 	sample("reveal", .6, 1, .044, "reveal", 0, .5)
 
 
+## On the web the enemies' and effects' pictures come in a second download (main.gd _fetch_more_art). These say
+## whether it is there, how far it got, and which run waits for it.
+const MORE_FILE := "user://more.pck"
+var more_ready := true
+var more_failed := false
+var more_get: HTTPRequest
+var more_wait := Callable()
+var more_wait_on := ""
+
+
+func more_progress() -> float:
+	if more_ready:
+		return 1.0
+	if not more_get or more_get.get_body_size() <= 0:
+		return 0.0
+	return clampf(float(more_get.get_downloaded_bytes()) / more_get.get_body_size(), 0, 1)
+
+
+## True when the run can start now. Otherwise the run is kept and starts by itself when the pictures arrive.
+func more_or_wait(run: Callable) -> bool:
+	if more_ready:
+		return true
+	more_wait = run
+	more_wait_on = mode
+	sample("bookFlip1", .12)
+	return false
+
+
+func more_arrived() -> void:
+	more_ready = true
+	# The run starts by itself only if the player is still on the screen that asked for it.
+	if more_wait.is_valid() and mode == more_wait_on:
+		var run := more_wait
+		more_wait = Callable()
+		run.call()
+	more_wait = Callable()
+
+
+## A small card over the screen while a run waits for its pictures.
+func more_card() -> void:
+	if not more_wait.is_valid() or more_ready or mode != more_wait_on:
+		return
+	pen.box(0, 0, W, H, 0, "#08131299")
+	pen.box(70, 360, 280, 110, 18, "#10231cf2")
+	pen.text("전투 준비 중" if not more_failed else "불러오지 못했어요", 210, 400, 22, WHITE)
+	pen.box(100, 424, 220, 12, 6, "#ffffff22")
+	var k := more_progress()
+	if k > 0:
+		pen.box(100, 424, maxf(12, 220 * k), 12, 6, "#48e8bc")
+	else:
+		# The server may not say how large the file is. Then a short piece runs along the bar.
+		pen.box(100 + (220 - 60) * (.5 + .5 * sin(ui_time * 3)), 424, 60, 12, 6, "#48e8bc")
+	var note := "새로고침해 주세요" if more_failed else "%d%%" % floori(k * 100) if k > 0 else "조금만 기다려 주세요"
+	pen.text(note, 210, 456, 14, CREAM)
+
+
 func begin_run() -> void:
+	if not more_or_wait(begin_run):
+		return
 	var cost := _gear_total()
 	if bank < cost:
 		_refuse("")
@@ -2139,78 +2199,127 @@ func aug_ink(k: int) -> String:
 	return ELEMENT[k] if k < ELEMENT.size() else NEW_INK[k - ELEMENT.size()]
 
 
-## Chips read left to right: label, old value, arrow, new value.
-func _stat_chips(stats: Array, x: float, y: float, room: float, color: String) -> void:
-	var size := 13.0
-	var gap := 7.0
-	var widths := []
-	var total := gap * (stats.size() - 1)
-	for s in stats:
-		var w: float = pen.measure(s[0], size) + pen.measure(s[2], size) + (pen.measure(s[1], size) + 26 if s[1] else 8.0) + 16
-		widths.append(w)
-		total += w
-	var k := minf(1, room / total)
-	pen.save()
-	pen.translate(x, y)
-	pen.scale(k, k)
-	var at := 0.0
-	for i in stats.size():
-		var s: Array = stats[i]
-		pen.box(at, -11, widths[i], 22, 8, "#06141899", color + "55", 1)
-		var u := at + 8
-		pen.text(s[0], u, 0, size, "#b9cfc6", "left")
-		u += pen.measure(s[0], size) + 8
-		if s[1]:
-			pen.text(s[1], u, 0, size, "#dfe9e4", "left")
-			u += pen.measure(s[1], size) + 4
-			pen.poly([u + 2, -4, u + 9, 0, u + 2, 4], color)
-			u += 14
-		pen.text(s[2], u, 0, size, color, "left")
-		at += widths[i] + gap
-	pen.restore()
-
-
-func _pick(k: int, y: float) -> void:
-	reward = {"x": 75.0, "y": y + 50, "t": ui_time}
+## (x, y) is where the reward flies from: the icon's centre.
+func _pick(k: int, x: float, y: float) -> void:
+	reward = {"x": x, "y": y, "t": ui_time}
 	take(k)
 	if mode == "pick":
 		reward = {}
 
 
-## The battlefield stays on screen, frozen and dimmed, under three glass panels.
+## Augment cards in the tarot look of 시안/아르카나_카드. art/ui/cards/frames.webp holds the empty frames at 2x,
+## three across: green, blue, purple, orange, gold (the TIERS order), then berry for a new augment that pairs
+## with one already held. icons.webp holds the icons 8 across at 192, cell = augment number (4 and 6 empty).
+const CARD_W := 172.0
+const CARD_H := 226.0
+const CARD_TEXT := "#eef5f0"
+var card_frames: Texture2D
+var card_icons: Texture2D
+
+
+## Card i of n: one on top and two below, or one row when there are fewer.
+func card_spot(i: int, n: int) -> Vector2:
+	if n >= 3:
+		return Vector2(124, 196) if i == 0 else Vector2(30 + (i - 1) * 188, 436)
+	if n == 2:
+		return Vector2(30 + i * 188, 316)
+	return Vector2(124, 316)
+
+
+## Splits a line at the space that leaves the two halves closest in width.
+func _two_lines(t: String, n: float) -> Array:
+	var words := t.split(" ")
+	var best := [t, ""]
+	var gap := INF
+	for i in range(1, words.size()):
+		var a := " ".join(words.slice(0, i))
+		var b := " ".join(words.slice(i))
+		var d := absf(pen.measure(a, n) - pen.measure(b, n))
+		if d < gap:
+			gap = d
+			best = [a, b]
+	return best
+
+
+## The values a pick reaches, on one line that shrinks to fit: "피해 +2   거리 80%".
+## Three values that would shrink too far take two smaller rows in the band under the divider (y 190 to 213 of
+## the card), narrow enough to clear the corner stars.
+func _card_values(stats: Array, x: float, y: float, room: float, ink: String, size := 13.0) -> void:
+	var gap := 10.0
+	var total := 0.0
+	if stats.size() > 2 and size > 12:
+		for s in stats:
+			total += pen.measure(s[0] + " " + s[2], size) + gap
+		if room / (total - gap) < .85:
+			_card_values(stats.slice(0, 2), x, y - 5, room - 8, ink, 10)
+			_card_values(stats.slice(2), x, y + 6.5, room - 8, ink, 10)
+			return
+		total = 0.0
+	for i in stats.size():
+		total += pen.measure(stats[i][0] + " ", size) + pen.measure(stats[i][2], size) + (gap if i else 0.0)
+	var k := minf(1, room / total)
+	pen.save()
+	pen.translate(x - total * k / 2, y)
+	pen.scale(k, k)
+	var at := 0.0
+	for i in stats.size():
+		at += gap if i else 0.0
+		pen.text(stats[i][0], at, 0, size, "#cfe0d8", "left")
+		at += pen.measure(stats[i][0] + " ", size)
+		pen.text(stats[i][2], at, 0, size, ink, "left")
+		at += pen.measure(stats[i][2], size)
+	pen.restore()
+
+
+## One augment card with its top-left at (x, y): frame, icon, name, level, two lines and the values it reaches.
+func _aug_card(k: int, x: float, y: float, held: bool) -> void:
+	if card_frames == null:
+		card_frames = load("res://art/ui/cards/frames.webp")
+		card_icons = load("res://art/ui/cards/icons.webp")
+	var pair := pair_of(k) if not levels[k] else -1
+	var step: int = 4 if levels[k] and levels[k] == LIMIT[k] - 1 else levels[k]
+	var cell := 5 if pair >= 0 else step
+	var ink: String = "#ffa3bd" if pair >= 0 else TIERS[step]
+	if held:
+		pen.box(x - 3, y - 3, CARD_W + 6, CARD_H + 6, 14, ink + "38", ink + "d0", 2)
+	@warning_ignore("integer_division")
+	pen.part(card_frames, Rect2(cell % 3 * 344, cell / 3 * 452, 344, 452), x, y, CARD_W, CARD_H)
+	@warning_ignore("integer_division")
+	pen.part(card_icons, Rect2(k % 8 * 192, k / 8 * 192, 192, 192), x + 38, y + 20, 96, 96)
+	var grade: String = AUGMENTS[pair] + " 궁합" if pair >= 0 else "Lv.%d → %d" % [levels[k], levels[k] + 1] if levels[k] else "신규"
+	var room := minf(pen.measure(grade, 12), 82)
+	fit(grade, x + 152, y + 132, 12, 82, GOLD if pair >= 0 else ink, "right")
+	fit(AUGMENTS[k], x + 20, y + 131, 20, 118 - room, WHITE)
+	var lines := _two_lines(AUG_LINES[k], 14)
+	fit(lines[0], x + 86, y + 154, 14, 148, CARD_TEXT, "center")
+	fit(lines[1], x + 86, y + 172, 14, 148, CARD_TEXT, "center")
+	_card_values(_aug_stats(k), x + 86, y + 201, 120, ink)
+
+
+## The battlefield stays on screen, frozen and dimmed, under three augment cards.
 func pick_ui() -> void:
 	var t := ui_time - reveal
 	pen.rect(0, 0, W, H, Color(6 / 255.0, 17 / 255.0, 20 / 255.0, .72 * clampf(t / .16, 0, 1)))
 	if choices.size() and choices[0] < 0:
 		_chest_ui(t)
 		return
-	pen.text("레벨 %d" % (rank - stock + 2), 210, 222, 17, GOLD)
-	pen.text("강화 선택", 210, 256, 30, WHITE)
+	pen.text("레벨 %d" % (rank - stock + 2), 210, 138, 17, GOLD)
+	pen.text("강화 선택", 210, 170, 30, WHITE)
 	for i in choices.size():
 		var k: int = choices[i]
-		var y := 294.0 + i * 116
+		var at := card_spot(i, choices.size())
 		var u := clampf((t - i * .055) / .24, 0, 1)
-		var held := down(34, y, 352, 106)
+		var held := down(at.x, at.y, CARD_W, CARD_H)
 		pen.alpha = u
 		pen.translate(0, pow(1 - u, 3) * 26)
-		var tier: String = TIERS[4 if levels[k] and levels[k] == LIMIT[k] - 1 else levels[k]]
-		panel_box(34, y, 352, 106, 18, "#0d1f2399")
-		pen.box(34, y, 352, 106, 18, tier + ("66" if held else "3d"), tier + "b0", 1.5)
-		icon(k, 75, y + 50, aug_ink(k))
-		pen.text(AUGMENTS[k], 116, y + 26, 22, WHITE, "left")
-		if not levels[k] and pair_of(k) >= 0:
-			pen.text("궁합 " + AUGMENTS[pair_of(k)], 366, y + 26, 15, GOLD, "right")
-		else:
-			pen.text("Lv.%d → %d" % [levels[k], levels[k] + 1] if levels[k] else "신규", 366, y + 26, 15, tier, "right")
-		fit(AUG_LINES[k], 116, y + 54, 16, 252, "#eef5f0")
-		_stat_chips(_aug_stats(k), 116, y + 83, 252, tier)
+		_aug_card(k, at.x, at.y, held)
 		pen.restore()
 		if u > .7:
-			button(34, y, 352, 106, _pick.bind(k, y), "card", i)
+			button(at.x, at.y, CARD_W, CARD_H, _pick.bind(k, at.x + 86, at.y + 68), "card", i)
 	if stock > 1:
-		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 656, 15, CREAM)
+		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 688, 15, CREAM)
 	if can_reroll() and t > .3:
-		icon_button(120, 684, "retry", reroll, "다시 뽑기  %d번" % rerolls, 180)
+		icon_button(120, 708, "retry", reroll, "다시 뽑기  %d번" % rerolls, 180)
 
 
 ## The same three panels, holding the boss's chests.
@@ -2253,7 +2362,7 @@ func _chest_ui(t: float) -> void:
 			panel_box(34, y, 352, 106, 18, "#0d1f2399")
 		pen.restore()
 		if u > .7:
-			button(34, y, 352, 106, _pick.bind(choices[i], y), "card", i)
+			button(34, y, 352, 106, _pick.bind(choices[i], 75.0, y + 50), "card", i)
 
 
 ## Over the defeat, which already darkens the field.

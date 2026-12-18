@@ -306,10 +306,16 @@ func cast_colour(e: Foe) -> String:
 	return KINDS[e.type][1] if KINDS.has(e.type) else "#ff9a6b"
 
 
+const POSE_REST := {"x": 0.0, "y": 0.0, "sx": 1.0, "sy": 1.0, "a": 1.0}
+
+
 ## Crouch and tremble before an attack, snap forward on release.
 func pose(e: Foe) -> Dictionary:
-	var o := {"x": 0.0, "y": 0.0, "sx": 1.0, "sy": 1.0, "a": 1.0}
 	var k := windup(e)
+	# Most toys most of the time stand as they are; they share one pose that nobody changes.
+	if not k and e.pop <= 0 and not e.leap and e.enter <= 0:
+		return POSE_REST
+	var o := {"x": 0.0, "y": 0.0, "sx": 1.0, "sy": 1.0, "a": 1.0}
 	# A toy winds up and snaps by itself.
 	var own := MOBS.has(foe_sprite(e))
 	if k:

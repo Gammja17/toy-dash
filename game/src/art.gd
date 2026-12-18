@@ -196,19 +196,30 @@ func diamond(x: float, y: float, r: float, color: Variant) -> void:
 func star(x: float, y: float, r: float, a: float, color: Variant, edge: Variant = null) -> void:
 	if r <= 0:
 		return
-	var points := PackedVector2Array()
-	for j in 10:
-		points.append(Vector2(x, y) + Vector2.from_angle(a + j * PI / 5 - PI / 2) * r * (.48 if j % 2 else 1.0))
 	if edge != null:
+		var points := PackedVector2Array()
+		for j in 10:
+			points.append(Vector2(x, y) + Vector2.from_angle(a + j * PI / 5 - PI / 2) * r * (.48 if j % 2 else 1.0))
 		pen.stroke(points, edge, r * .26, true)
-	pen.shape(points, color)
+	pen.kept_shape("star", STAR, Transform2D(a, Vector2(r, r), 0, Vector2(x, y)), color)
+
+
+## A star of radius 1 pointing up, and a four-pointed glint.
+static var STAR := _star_points()
+const GLINT := [Vector2(0, -1), Vector2(.21, -.21), Vector2(.77, 0), Vector2(.21, .21), Vector2(0, 1), Vector2(-.21, .21), Vector2(-.77, 0), Vector2(-.21, -.21)]
+
+
+static func _star_points() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for j in 10:
+		out.append(Vector2.from_angle(j * PI / 5 - PI / 2) * (.48 if j % 2 else 1.0))
+	return out
 
 
 func glint(x: float, y: float, r: float, color: Variant) -> void:
 	if r <= 0:
 		return
-	var points := PackedVector2Array([Vector2(0, -1), Vector2(.21, -.21), Vector2(.77, 0), Vector2(.21, .21), Vector2(0, 1), Vector2(-.21, .21), Vector2(-.77, 0), Vector2(-.21, -.21)])
-	pen.shape(Transform2D(0, Vector2(r, r), 0, Vector2(x, y)) * points, color)
+	pen.kept_shape("glint", GLINT, Transform2D(0, Vector2(r, r), 0, Vector2(x, y)), color)
 
 
 ## A block with a lit top and a darker face below it.
@@ -229,8 +240,22 @@ func block(x: float, y: float, w: float, top: String, face: String) -> void:
 ## A soft shadow on the ground under a thing, w wide at its widest. h is how high the thing floats: higher is smaller and fainter.
 func ground_shadow(x: float, y: float, w: float, h := 0.0) -> void:
 	var k := clampf(1.0 - h / 110.0, .45, 1.0)
-	pen.oval(x, y, w * k, w * .36 * k, Color(.12, .08, .2, .16 * k))
-	pen.oval(x, y, w * .68 * k, w * .25 * k, Color(.12, .08, .2, .2 * k))
+	# Both ovals in one kept mesh: the wide faint one, then the small darker one over it.
+	var mesh := pen.kept_mesh("shadow")
+	if not mesh.is_valid():
+		var points := PackedVector2Array()
+		var colors := PackedColorArray()
+		var index := PackedInt32Array()
+		for part in [[1.0, .36, .16], [.68, .25, .2]]:
+			var base := points.size()
+			for i in 48:
+				var q := Vector2.from_angle(TAU * i / 48.0)
+				points.append(Vector2(q.x * part[0], q.y * part[1]))
+				colors.append(Color(.12, .08, .2, part[2]))
+			for i in 46:
+				index.append_array([base, base + i + 1, base + i + 2])
+		mesh = pen.keep_mesh("shadow", index, points, colors)
+	pen.mesh_raw(mesh, Transform2D(Vector2(w * k, 0), Vector2(0, w * k), Vector2(x, y)), Color(1, 1, 1, k * pen.alpha))
 
 
 func footing(x: float, y: float, r: float, big := false) -> void:
@@ -487,34 +512,49 @@ var edge_looks := {}
 
 func vfx_sheet(id: String) -> Array:
 	if not vfx_sheets.has(id):
+		# On the web the effects arrive after the title (main.gd _fetch_more_art). Until then there is nothing to draw.
+		if not ResourceLoader.exists("res://art/vfx/toy/%s.webp" % id):
+			return []
 		vfx_sheets[id] = [load("res://art/vfx/toy/%s.webp" % id), load("res://art/vfx/toy/%s_light.webp" % id)]
 	return vfx_sheets[id]
 
 
 ## Draws effect id t seconds after it began. a turns the ones that fly along +x, k scales it.
 ## False once a one-off effect is over.
+## What vfx() reads from VFX on every call, kept as a list: frames, loop, game, ox, oy, aim, edged, its shader.
+var vfx_specs := {}
+const VFX_NONE := []
+
+
 func vfx(id: String, x: float, y: float, t: float, a := 0.0, k := 1.0) -> bool:
-	var o: Dictionary = VFX[id]
-	var n: int = o.frames
+	var o: Array = vfx_specs.get(id, VFX_NONE)
+	if o.is_empty():
+		var v: Dictionary = VFX[id]
+		o = [v.frames, v.loop, v.game, v.ox, v.oy, v.aim, EDGED.has(id) or DANGER.has(id), null]
+		vfx_specs[id] = o
+	var n: int = o[0]
 	var f := floori(t * VFX_FPS)
-	if o.loop:
+	if o[1]:
 		f = posmod(f, n)
 	elif t < 0 or f >= n:
 		return false
 	var pair := vfx_sheet(id)
-	var cell: float = (pair[0] as Texture2D).get_height()
-	var w: float = o.game * k
+	if pair.is_empty():
+		return false
+	var body: Texture2D = pair[0]
+	var cell: float = body.get_height()
+	var game: float = o[2]
+	var w: float = game * k
 	var from := Rect2(f * cell, 0, cell, cell)
-	pen.save()
-	pen.translate(x, y)
-	if o.aim:
-		pen.rotate(a)
+	var at := Transform2D(a if o[5] else 0.0, Vector2(x, y))
+	var to := Rect2(-w * o[3], -w * o[4], w, w)
+	if o[7] == null:
+		o[7] = _edge_look(id, game, cell) if o[6] else RID()
 	pen.shader(add_look.get_rid())
-	pen.part(pair[1], from, -w * o.ox, -w * o.oy, w, w)
-	pen.shader(_edge_look(id, o.game, cell) if EDGED.has(id) or DANGER.has(id) else RID())
-	pen.part(pair[0], from, -w * o.ox, -w * o.oy, w, w)
+	pen.part_at(pair[1], from, at, to)
+	pen.shader(o[7])
+	pen.part_at(body, from, at, to)
 	pen.shader(RID())
-	pen.restore()
 	return true
 
 
@@ -540,12 +580,17 @@ var extra_sheets := {}
 
 func extra_sheet(id: String) -> Texture2D:
 	if not extra_sheets.has(id):
+		if not ResourceLoader.exists("res://art/vfx/extra/%s.webp" % id):
+			return null
 		extra_sheets[id] = load("res://art/vfx/extra/%s.webp" % id)
 	return extra_sheets[id]
 
 
 ## Cell f (from 0) of extra id with its origin at x, y. a turns it, k scales it.
 func extra(id: String, f: int, x: float, y: float, a := 0.0, k := 1.0) -> void:
+	var sheet := extra_sheet(id)
+	if not sheet:
+		return
 	var o: Dictionary = EXTRA[id]
 	var w: float = o.w
 	var pad: float = o.pad
@@ -554,7 +599,7 @@ func extra(id: String, f: int, x: float, y: float, a := 0.0, k := 1.0) -> void:
 	pen.rotate(a)
 	pen.scale(k / 2, k / 2)
 	pen.shader(_edge_look("extra_" + id, w / 2, w) if EXTRA_EDGED.has(id) or DANGER.has("extra_" + id) else RID())
-	pen.part(extra_sheet(id), Rect2(clampi(f, 0, o.frames - 1) * (w + 2 * pad) + pad, pad, w, o.h), -o.ox, -o.oy, w, o.h)
+	pen.part(sheet, Rect2(clampi(f, 0, o.frames - 1) * (w + 2 * pad) + pad, pad, w, o.h), -o.ox, -o.oy, w, o.h)
 	pen.shader(RID())
 	pen.restore()
 
@@ -688,9 +733,24 @@ func _dress_fit(f: int) -> Array:
 func floor_dress(f: int) -> void:
 	var tint: Array = DRESS[f]
 	var fit := _dress_fit(f)
-	# Board squares, like the printed board the arena stands on.
-	for q: Vector2 in fit[0]:
-		pen.box(q.x, q.y, SQUARE_W, SQUARE_H, 0, tint[0])
+	# Board squares, like the printed board the arena stands on. Kept as one mesh while the fence stands still.
+	var squares: PackedVector2Array = fit[0]
+	if morph.is_empty():
+		var key := "squares %d %d" % [f, field]
+		var mesh := pen.kept_mesh(key)
+		if not mesh.is_valid():
+			var points := PackedVector2Array()
+			var index := PackedInt32Array()
+			for q in squares:
+				var at := points.size()
+				points.append_array([q, q + Vector2(SQUARE_W, 0), q + Vector2(SQUARE_W, SQUARE_H), q + Vector2(0, SQUARE_H)])
+				index.append_array([at, at + 1, at + 2, at, at + 2, at + 3])
+			mesh = pen.keep_mesh(key, index, points)
+		if squares.size():
+			pen.mesh_raw(mesh, Transform2D.IDENTITY, pen.tone(tint[0]))
+	else:
+		for q: Vector2 in squares:
+			pen.box(q.x, q.y, SQUARE_W, SQUARE_H, 0, tint[0])
 	# A few ground marks, never in a ring and never in the middle.
 	for o in fit[1]:
 		var x: float = o[0]
@@ -698,10 +758,18 @@ func floor_dress(f: int) -> void:
 		var h: float = o[2]
 		match f:
 			0, 4:
-				# Grass tufts, now and then a flower.
+				# Grass tufts, now and then a flower. Their blades never move, so their ends are worked out once.
+				if o.size() < 4:
+					var blades := []
+					for j in 3:
+						var a := (j - 1) * .5
+						blades.append(pen.line_ends(x + j * 4 - 4, y, x + j * 4 - 4 + sin(a) * 6, y - 7 + absf(j - 1) * 2, 2.4))
+					o.append(blades)
+				var ends: Array = o[3]
 				for j in 3:
-					var a := (j - 1) * .5
-					pen.line(x + j * 4 - 4, y, x + j * 4 - 4 + sin(a) * 6, y - 7 + absf(j - 1) * 2, tint[2] if j != 1 else tint[1], 2.4)
+					var blade: Array = ends[j]
+					if blade.size():
+						pen.line_raw(blade[0], blade[1], tint[2] if j != 1 else tint[1], 2.4)
 				if h > .7:
 					pen.disc(x + 7, y - 5, 2.6, "#fff4d6" if f == 0 else "#ffcf6a")
 			1:

@@ -37,6 +37,16 @@ $GODOT_HEAD_INCLUDE
 	<div id="oops"></div>
 	<div id="tip"></div>
 </div>
+<script>
+// Phones with 3x screens would draw 2.25 times the pixels of 2x for no visible gain in this game, so the
+// canvas never goes past 2x. Godot reads the ratio from here.
+(function () {
+	const real = window.devicePixelRatio || 1;
+	if (real > 2) {
+		try { Object.defineProperty(window, 'devicePixelRatio', { get: () => 2, configurable: true }); } catch (e) {}
+	}
+}());
+</script>
 <script src="$GODOT_URL"></script>
 <script>
 const GODOT_CONFIG = $GODOT_CONFIG;

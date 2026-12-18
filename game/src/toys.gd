@@ -104,6 +104,13 @@ func _tune(file: String) -> void:
 		look.set_shader_parameter("line", looks.toy.line * .6)
 		look.set_shader_parameter("soft", maxf(looks.toy.soft, .035))
 		look.set_shader_parameter("ease", 1.0)
+	# The line was tuned on 384 texel cells (576 for the menu sheets). A hero sheet stored smaller keeps the same line
+	# on screen, so the web download can carry sheets no sharper than a phone shows them.
+	if file.begins_with("toys/") and not file.ends_with("_face"):
+		var menu := file.ends_with("_menu")
+		var sheet: Texture2D = load("res://art/%s.webp" % file)
+		var edge := sheet.get_width() / (7.0 if menu else 8.0)
+		look.set_shader_parameter("line", looks.toy.line * (.6 if menu else 1.0) * edge / (576.0 if menu else 384.0))
 
 
 ## How wide a starting hero's line is on screen, in game pixels.
@@ -152,7 +159,8 @@ func toy_face(id: String) -> Texture2D:
 
 func toy(id: String, cell: int, x: float, y: float, size: float, flip := false, big := false, flat: Variant = null) -> void:
 	var across := 7 if big else 8
-	var edge := 576.0 if big else 384.0
+	var sheet := toy_sheet(id, big)
+	var edge := sheet.get_width() / float(across)
 	var w := size * TOY_SCALE
 	pen.save()
 	pen.translate(x, y + size * FOOT_LINE - w * TOY_FOOT)
@@ -163,13 +171,16 @@ func toy(id: String, cell: int, x: float, y: float, size: float, flip := false, 
 	else:
 		pen.shader(flat_look.get_rid())
 	@warning_ignore("integer_division")
-	pen.part(toy_sheet(id, big), Rect2(cell % across * edge, cell / across * edge, edge, edge), -w / 2, -w / 2, w, w, Color.WHITE if flat == null else flat)
+	pen.part(sheet, Rect2(cell % across * edge, cell / across * edge, edge, edge), -w / 2, -w / 2, w, w, Color.WHITE if flat == null else flat)
 	pen.shader(RID())
 	pen.restore()
 
 
 func mob_sheet(id: String) -> Texture2D:
 	if not mob_sheets.has(id):
+		# On the web the enemies arrive after the title (main.gd _fetch_more_art).
+		if not ResourceLoader.exists("res://art/foes/%s.webp" % id):
+			return null
 		mob_sheets[id] = load("res://art/foes/%s.webp" % id)
 	return mob_sheets[id]
 
@@ -181,26 +192,28 @@ func drop_king() -> void:
 		toons.erase("foes/" + id)
 
 
+const MOB_TALL := [1.0, MOB_FOOT]
+
+
 ## x and y are where it stands, size is its radius.
 func mob(id: String, cell: int, x: float, y: float, size: float, flip := false, white := 0.0, glow := Color(1, .97, .9)) -> void:
 	var sheet := mob_sheet(id)
+	if not sheet:
+		return
 	var edge := sheet.get_width() / 8.0
-	var tall: Array = TALL.get(id, [1.0, MOB_FOOT])
+	var tall: Array = TALL.get(id, MOB_TALL)
 	var w: float = size * MOB_SCALE * tall[0]
 	var foot: float = tall[1]
-	pen.save()
-	pen.translate(x, y)
-	if flip:
-		pen.scale(-1, 1)
+	var at := Transform2D(Vector2(-1 if flip else 1, 0), Vector2(0, 1), Vector2(x, y))
 	@warning_ignore("integer_division")
 	var part := Rect2(cell % 8 * edge, cell / 8 * edge, edge, edge)
+	var to := Rect2(-w / 2, -w * (.5 + foot), w, w)
 	toon("foes/" + id)
-	pen.part(sheet, part, -w / 2, -w * (.5 + foot), w, w)
+	pen.part_at(sheet, part, at, to)
 	if white > 0:
 		pen.shader(flat_look.get_rid())
-		pen.part(sheet, part, -w / 2, -w * (.5 + foot), w, w, Color(glow, white))
+		pen.part_at(sheet, part, at, to, Color(glow, white))
 	pen.shader(RID())
-	pen.restore()
 
 
 ## The warning follows the real countdown, so the picture never lies about when it strikes.
@@ -341,21 +354,21 @@ func _rail_art(id: int, parts: Array) -> void:
 func _rail_parts(sheet: Texture2D, parts: Array) -> void:
 	var w: float = RAIL_CELL[0]
 	var h: float = RAIL_CELL[1]
+	var to := Rect2(-RAIL_CELL[2], -RAIL_CELL[3], w, h)
 	for o: Array in parts:
-		var face: Vector2 = o[3]
-		var turn := posmod(roundi(face.angle() / TAU * RAIL_TURNS), RAIL_TURNS)
-		var row: int = o[2]
-		pen.save()
-		pen.translate(o[0].x, o[0].y * DEPTH)
-		if row < 2:
-			var run := face.angle()
-			pen.scale(1, DEPTH)
-			pen.rotate(run)
-			pen.scale(o[1] * 2 / RAIL_PIECE, 1)
-			pen.rotate(-run)
-			pen.scale(1, 1 / DEPTH)
-		pen.part(sheet, Rect2(turn * w * 2, row * h * 2, w * 2, h * 2), -RAIL_CELL[2], -RAIL_CELL[3], w, h)
-		pen.restore()
+		# Where a part stands and which cell it shows are worked out once per layout and kept on the part.
+		if o.size() < 5:
+			var face: Vector2 = o[3]
+			var turn := posmod(roundi(face.angle() / TAU * RAIL_TURNS), RAIL_TURNS)
+			var row: int = o[2]
+			var at := Transform2D(0, Vector2(o[0].x, o[0].y * DEPTH))
+			if row < 2:
+				var run := face.angle()
+				at = at.scaled_local(Vector2(1, DEPTH)).rotated_local(run).scaled_local(Vector2(o[1] * 2 / RAIL_PIECE, 1)) \
+					.rotated_local(-run).scaled_local(Vector2(1, 1 / DEPTH))
+			o.append(at)
+			o.append(Rect2(turn * w * 2, row * h * 2, w * 2, h * 2))
+		pen.part_at(sheet, o[5], o[4], to)
 
 
 func draw_rail() -> void:

@@ -39,9 +39,19 @@ body { background: #101c19; color: #fff9ea; overflow: hidden; touch-action: none
 	<div id="oops"></div>
 	<div id="tip"></div>
 </div>
+<script>
+// Phones with 3x screens would draw 2.25 times the pixels of 2x for no visible gain in this game, so the
+// canvas never goes past 2x. Godot reads the ratio from here.
+(function () {
+	const real = window.devicePixelRatio || 1;
+	if (real > 2) {
+		try { Object.defineProperty(window, 'devicePixelRatio', { get: () => 2, configurable: true }); } catch (e) {}
+	}
+}());
+</script>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":37317320,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13660132,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
