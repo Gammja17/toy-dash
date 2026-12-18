@@ -119,9 +119,14 @@ func start(kit := {}) -> void:
 	shake = 0
 	flash = 0
 	msg = {}
-	# The first wave can be a boss (a skipped start, a daily run). Its sheets are read on the tap, not as it walks in.
-	for id: String in big_sheets(room + 1):
-		toon_look("foes/" + id)
+	# The first wave can be a boss or a late one (a skipped start, a daily run). Its sheets are read on the tap,
+	# not as they walk in. Before the art pack arrives on the web there is nothing to read yet.
+	var first_ids: Array = big_sheets(room + 1)
+	for type: int in wave_types(room + 1):
+		first_ids += _type_sheets(type)
+	for id: String in first_ids:
+		if mob_sheet(id):
+			toon_look("foes/" + id)
 	next_wave()
 
 

@@ -58,7 +58,8 @@ const SHIELDS := {
 	4: {"r": 47.0, "tall": 41.0, "lift": 7.0, "thick": 6.0, "rim": [250, 199, 96], "face": [176, 48, 66], "mark": [255, 232, 164], "edge": "#3b1626"}}
 
 var sprites := {}
-var arenas: Array[Texture2D] = []
+## Backdrops by arena index, read when first shown. Only the two a change of arena shows stay in memory.
+var arenas := {}
 ## Map props from ToyStudio, shot by 시안/맵3D/map_props.py and packed by tools/pack_props.cjs.
 ## [cell width, cell height, floor x, floor y, cells across] in game pixels. What a dash bounces off or enters is shot
 ## deeper by 1 / sin 35 degrees, so its foot on screen is exactly the round or square hit area; only height rises above it.
@@ -95,8 +96,6 @@ func load_art() -> void:
 	for id in FOE_ART:
 		if id and not MOBS.has(id):
 			sprites[id] = picture_at("res://art/units/" + id)
-	for id in MAPS:
-		arenas.append(picture_at("res://art/arenas/" + id))
 	outline_look = ShaderMaterial.new()
 	outline_look.shader = load("res://shaders/outline.gdshader")
 	add_look = CanvasItemMaterial.new()
@@ -638,9 +637,19 @@ func track_art(x: float, y: float, bx: float, by: float, f: int) -> void:
 	pen.restore()
 
 
+func arena_picture(index: int) -> Texture2D:
+	if not arenas.has(index):
+		if arenas.size() >= 2:
+			var old: int = arenas.keys()[0]
+			arenas.erase(old)
+			toons.erase("arenas/" + MAPS[old])
+		arenas[index] = picture_at("res://art/arenas/" + MAPS[index])
+	return arenas[index]
+
+
 func draw_map(index: int) -> void:
 	toon("arenas/" + MAPS[index])
-	pen.picture(arenas[index], 0, 0, W, H)
+	pen.picture(arena_picture(index), 0, 0, W, H)
 	pen.shader(RID())
 
 

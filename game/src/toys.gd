@@ -220,14 +220,28 @@ func big_sheets(n: int) -> Array:
 var warm_list: Array[String] = []
 
 
-## The rest before wave n reads its bosses and its new enemy first, the sheet and its light on separate frames.
+## The rest before wave n reads its bosses and every enemy it can bring (the special ones come from all waves so far,
+## see _special_spawn), the sheet and its light on separate frames.
 func warm_big(n: int) -> void:
-	var ids: Array = big_sheets(n) + _type_sheets(INTRO.get(n, 0))
+	var ids: Array = big_sheets(n)
+	for type: int in wave_types(n):
+		ids += _type_sheets(type)
 	ids.reverse()
 	for id: String in ids:
 		if not mob_sheets.has(id):
 			warm_list.push_front("foes/" + id)
 			warm_list.push_front("mob:" + id)
+
+
+## The ordinary enemy types wave n can bring: the three plain ones, each wave's newcomer so far, and its partner.
+func wave_types(n: int) -> Array:
+	var out := [1, 2, 3]
+	for wave: int in INTRO:
+		if wave <= n:
+			out.append(INTRO[wave])
+	if partner(n) > 0:
+		out.append(partner(n))
+	return out
 
 
 ## Queues the sheets of ordinary enemy type at the end of warm_list.

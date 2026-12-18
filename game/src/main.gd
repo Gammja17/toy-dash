@@ -39,32 +39,49 @@ func _ready() -> void:
 		_fetch_more_art()
 
 
-## Enemies, effects and the capsule show are most of the game's pictures and none of them is on the title or in the
-## lobby, so on the web they are left out of the first download (tools/publish.cjs) and fetched from the same folder
-## while the player is still there. A run that is asked for before they arrive waits for them (screens.gd).
+## Enemies and effects are most of the game's pictures and none of them is on the title or in the lobby, so on the
+## web they are left out of the first download (tools/publish.cjs) and fetched from the same folder while the player
+## is still there. A run that is asked for before they arrive waits for them (screens.gd). The capsule show comes
+## after them in show.pck; the capsule screen draws plain shapes until it is there.
+## Both go to the browser's memory, not user:// (that is copied into the browser's storage, slow on a phone).
 func _fetch_more_art(tries := 0) -> void:
 	more_ready = false
+	_fetch_pack("more.pck", tries, func() -> void:
+		more_arrived()
+		_fetch_pack("show.pck", 0, func() -> void: pass, func() -> void: pass),
+		func() -> void:
+			if tries < 5:
+				get_tree().create_timer(2.0 + tries * 2).timeout.connect(_fetch_more_art.bind(tries + 1))
+			else:
+				more_failed = true)
+
+
+## Downloads pack name next to the page and mounts it, then calls done, or failed.
+func _fetch_pack(name: String, tries: int, done: Callable, failed: Callable) -> void:
 	var page: Variant = JavaScriptBridge.eval("location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '')", true)
 	if not page is String:
 		more_ready = true
 		return
+	var file := "/tmp/" + name
 	var fetch := HTTPRequest.new()
-	fetch.download_file = MORE_FILE
+	fetch.download_file = file
 	# It reads one piece a frame, 64 KB unless told otherwise, which made 16 MB take minutes on a slow phone.
 	fetch.download_chunk_size = 1 << 22
 	add_child(fetch)
-	more_get = fetch
+	if name == "more.pck":
+		more_get = fetch
 	fetch.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
-		more_get = null
+		if more_get == fetch:
+			more_get = null
 		fetch.queue_free()
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and ProjectSettings.load_resource_pack(MORE_FILE, false):
-			more_arrived()
-		elif tries < 5:
-			get_tree().create_timer(2.0 + tries * 2).timeout.connect(_fetch_more_art.bind(tries + 1))
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and ProjectSettings.load_resource_pack(file, false):
+			done.call()
+		elif name != "more.pck" and tries < 3:
+			get_tree().create_timer(3.0).timeout.connect(_fetch_pack.bind(name, tries + 1, done, failed))
 		else:
-			more_failed = true)
-	if fetch.request((page as String) + "more.pck") != OK:
-		more_failed = true
+			failed.call())
+	if fetch.request((page as String) + name) != OK:
+		failed.call()
 
 
 ## The sliders for the cartoon light get a real window next to the game.
@@ -150,7 +167,6 @@ func _process(delta: float) -> void:
 	online.tick(delta)
 	warm_step()
 
-
 ## Set once the lobby's list of enemies and effects is queued (toys.gd warm_list).
 var warm_queued := false
 
@@ -161,7 +177,8 @@ func warm_step() -> void:
 		return
 	if not warm_queued:
 		warm_queued = true
-		# What the first waves show comes first, in case the player starts early. The rest drains in rests and picks.
+		# Only what the first waves show. Later enemies come in the rest before the wave that brings them (warm_big),
+		# so a phone never holds every sheet at once.
 		for type in [1, 2, 3]:
 			_warm_mob(type)
 		# Hearts and magnets drop in the middle of a fight.
@@ -175,13 +192,6 @@ func warm_step() -> void:
 			warm_list.append("tg:" + id)
 			if TG[id].light:
 				warm_list.append("vfx/telegraph/" + id)
-		var waves := INTRO.keys()
-		waves.sort()
-		for wave: int in waves:
-			_warm_mob(INTRO[wave])
-		for id: String in MOBS.values():
-			if not BIG_FOES.has(id) and not warm_list.has("foes/" + id):
-				warm_list += ["mob:" + id, "foes/" + id]
 	if warm_list.is_empty():
 		return
 	var job: String = warm_list.pop_front()
@@ -713,8 +723,10 @@ func tg_part(id: String, cell: int) -> Rect2:
 	var h: float = o.h
 	var pad: float = o.pad
 	var across: int = o.across
+	# The sheets were shrunk for phone memory after list.gd was written, so the cell is scaled to the real sheet.
+	var k: float = tg_sheet(id).get_width() / (across * (w + 2 * pad))
 	@warning_ignore("integer_division")
-	return Rect2(cell % across * (w + 2 * pad) + pad, cell / across * (h + 2 * pad) + pad, w, h)
+	return Rect2(Vector2(cell % across * (w + 2 * pad) + pad, cell / across * (h + 2 * pad) + pad) * k, Vector2(w, h) * k)
 
 
 ## A landing, a bomb or a puddle: every spot within r of x, y is hit.
@@ -779,10 +791,9 @@ func _tg_strip(id: String, cell: int, cuts: PackedFloat64Array, from: float, len
 	var sheet := tg_sheet(id)
 	var size := Vector2(sheet.get_width(), sheet.get_height())
 	var box := tg_part(id, cell)
-	var o: Dictionary = TG[id]
-	var oh: float = o.h
+	var oh: float = box.size.y
 	var left := box.position.x / size.x
-	var right := (box.position.x + float(o.w)) / size.x
+	var right := (box.position.x + box.size.x) / size.x
 	var fade: float = .25 * 2 * half
 	var first := cuts[0]
 	var last := cuts[cuts.size() - 1]
@@ -857,6 +868,7 @@ func tg_link(a: Pt, b: Pt) -> void:
 	var o: Dictionary = TG.link
 	var h: float = o.h
 	var box := tg_part("link", posmod(floori(time * 24), 8))
+	h = box.size.y
 	var sheet := tg_sheet("link")
 	_tg_lit("link")
 	pen.save()

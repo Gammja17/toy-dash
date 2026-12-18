@@ -478,7 +478,6 @@ func _gear_roll() -> void:
 
 ## On the web the enemies' and effects' pictures come in a second download (main.gd _fetch_more_art). These say
 ## whether it is there, how far it got, and which run waits for it.
-const MORE_FILE := "user://more.pck"
 var more_ready := true
 var more_failed := false
 var more_get: HTTPRequest
