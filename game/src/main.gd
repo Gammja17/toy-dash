@@ -42,13 +42,17 @@ func _ready() -> void:
 ## Enemies and effects are most of the game's pictures and none of them is on the title or in the lobby, so on the
 ## web they are left out of the first download (tools/publish.cjs) and fetched from the same folder while the player
 ## is still there. A run that is asked for before they arrive waits for them (screens.gd). The capsule show comes
-## after them in show.pck; the capsule screen draws plain shapes until it is there.
-## Both go to the browser's memory, not user:// (that is copied into the browser's storage, slow on a phone).
+## after them in show.pck; the capsule screen draws plain shapes until it is there. Between the two come the heroes
+## other than the duck (heroes.pck); a hero shows its face until then, and a run with it waits.
+## All go to the browser's memory, not user:// (that is copied into the browser's storage, slow on a phone).
 func _fetch_more_art(tries := 0) -> void:
 	more_ready = false
 	_fetch_pack("more.pck", tries, func() -> void:
 		more_arrived()
-		_fetch_pack("show.pck", 0, func() -> void: pass, func() -> void: pass),
+		_fetch_pack("heroes.pck", 0, func() -> void:
+			pack_arrived()
+			_fetch_pack("show.pck", 0, func() -> void: pass, func() -> void: pass),
+			func() -> void: more_failed = true),
 		func() -> void:
 			if tries < 5:
 				get_tree().create_timer(2.0 + tries * 2).timeout.connect(_fetch_more_art.bind(tries + 1))
@@ -68,7 +72,8 @@ func _fetch_pack(name: String, tries: int, done: Callable, failed: Callable) -> 
 	# It reads one piece a frame, 64 KB unless told otherwise, which made 16 MB take minutes on a slow phone.
 	fetch.download_chunk_size = 1 << 22
 	add_child(fetch)
-	if name == "more.pck":
+	# The progress bar follows the downloads a run can wait for.
+	if name != "show.pck":
 		more_get = fetch
 	fetch.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
 		if more_get == fetch:

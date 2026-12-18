@@ -151,6 +151,9 @@ func toy_sheet(id: String, big: bool) -> Texture2D:
 			if old.trim_suffix("_menu") != id:
 				toy_sheets.erase(old)
 				toons.erase("toys/" + old)
+		# On the web only the duck comes in the first download; the others arrive with the fight's pictures.
+		if not ResourceLoader.exists("res://art/toys/%s.webp" % key):
+			return null
 		toy_sheets[key] = load("res://art/toys/%s.webp" % key)
 	return toy_sheets[key]
 
@@ -164,8 +167,14 @@ func toy_face(id: String) -> Texture2D:
 func toy(id: String, cell: int, x: float, y: float, size: float, flip := false, big := false, flat: Variant = null) -> void:
 	var across := 7 if big else 8
 	var sheet := toy_sheet(id, big)
-	var edge := sheet.get_width() / float(across)
 	var w := size * TOY_SCALE
+	if not sheet:
+		# Until the sheet arrives the toy shows its face picture, which is always there.
+		toon("toys/" + id + "_face")
+		pen.picture(toy_face(id), x - w * .3, y + size * FOOT_LINE - w * .62, w * .6, w * .6)
+		pen.shader(RID())
+		return
+	var edge := sheet.get_width() / float(across)
 	pen.save()
 	pen.translate(x, y + size * FOOT_LINE - w * TOY_FOOT)
 	if flip:

@@ -486,7 +486,7 @@ var more_wait_on := ""
 
 
 func more_progress() -> float:
-	if more_ready:
+	if fight_ready():
 		return 1.0
 	if not more_get or more_get.get_body_size() <= 0:
 		return 0.0
@@ -495,7 +495,7 @@ func more_progress() -> float:
 
 ## True when the run can start now. Otherwise the run is kept and starts by itself when the pictures arrive.
 func more_or_wait(run: Callable) -> bool:
-	if more_ready:
+	if fight_ready():
 		return true
 	more_wait = run
 	more_wait_on = mode
@@ -503,8 +503,21 @@ func more_or_wait(run: Callable) -> bool:
 	return false
 
 
+## The fight's pictures are there, and the chosen hero's sheet (on the web only the duck is in the first download,
+## the others come in heroes.pck right after more.pck).
+func fight_ready() -> bool:
+	return more_ready and ResourceLoader.exists("res://art/toys/%s.webp" % CAST[hero][1])
+
+
 func more_arrived() -> void:
 	more_ready = true
+	pack_arrived()
+
+
+## Called as each download arrives: a waiting run starts once everything it needs is there.
+func pack_arrived() -> void:
+	if not fight_ready():
+		return
 	# The run starts by itself only if the player is still on the screen that asked for it.
 	if more_wait.is_valid() and mode == more_wait_on:
 		var run := more_wait
@@ -515,7 +528,7 @@ func more_arrived() -> void:
 
 ## A small card over the screen while a run waits for its pictures.
 func more_card() -> void:
-	if not more_wait.is_valid() or more_ready or mode != more_wait_on:
+	if not more_wait.is_valid() or fight_ready() or mode != more_wait_on:
 		return
 	pen.box(0, 0, W, H, 0, "#08131299")
 	pen.box(70, 360, 280, 110, 18, "#10231cf2")
