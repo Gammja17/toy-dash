@@ -2283,6 +2283,7 @@ func camp_menu() -> void:
 	pen.text("잠시 멈춤" if paused else "탐험 종료", 210, 57, 34, WHITE)
 	pen.text("웨이브 %d     %s" % [room, CAST[hero][0]], 210, 99, 16, ICE)
 	if paused:
+		twist_line(117)
 		_paused()
 	else:
 		_result()
@@ -2953,9 +2954,13 @@ func wave_banner() -> void:
 		var who := boss_intro(wave, major)
 		pen.text(who[0], 0, 82, 24, GOLD)
 		pen.text(who[1], 0, 111, 16, "#f3e6cf")
+	# A chapter's first wave names the twist it is fought under.
+	var turn := twist_for(wave) if wave % CHAPTER_WAVES == 1 and not danger else -1
+	if turn >= 0:
+		twist_card(turn, 66)
 	# The first wave past the old best: the result's gold tag, with a small hop as the banner comes in.
 	if record_wave(wave):
-		var ty := (146.0 if danger else 84.0) - 6 * absf(sin(minf(t * 6, 1) * PI))
+		var ty := (146.0 if danger or turn >= 0 else 84.0) - 6 * absf(sin(minf(t * 6, 1) * PI))
 		pen.box(-62, ty - 15, 124, 30, 15, "#ffcb70")
 		pen.text("최고 웨이브!", 0, ty, 16, "#26221c")
 	pen.restore()
@@ -3121,3 +3126,53 @@ func chapter_clock(x: float, y: float) -> void:
 	star(x, y, 6.5, 0, RED if warn else GOLD, "#7a4c14")
 	@warning_ignore("integer_division")
 	pen.text("%d:%02d" % [s / 60, s % 60], x + 10, y + .5, 14, RED if warn else CREAM, "left")
+
+
+# Chapter twists
+
+## Twist i's icon from the toy icon sheet, size wide, centred on x, y.
+func twist_icon(i: int, x: float, y: float, size: float) -> void:
+	if icon_sheet == null:
+		icon_sheet = load("res://art/ui/icons.webp")
+	var edge := icon_sheet.get_width() / 8.0
+	var cell: int = TWISTS[i][3]
+	toon("ui/icons")
+	@warning_ignore("integer_division")
+	pen.part(icon_sheet, Rect2(cell % 8 * edge, cell / 8 * edge, edge, edge), x - size / 2, y - size / 2, size, size)
+	pen.shader(RID())
+
+
+## On the wave banner, under WAVE: the twist's icon, its name and its one line. Drawn around the banner's middle.
+func twist_card(i: int, y: float) -> void:
+	panel_box(-160, y, 320, 62, 16, "#102620f0")
+	twist_icon(i, -126, y + 31, 48)
+	pen.text(TWISTS[i][1], -94, y + 19, 19, GOLD, "left")
+	fit(TWISTS[i][2], -94, y + 44, 15, 240, CREAM, "left")
+
+
+## The twist being fought, small, under the top bar on the left: its icon and name.
+func twist_tag(y: float) -> void:
+	var i := twist_now()
+	if i < 0 or first:
+		return
+	var label: String = TWISTS[i][1]
+	panel_box(6, y, pen.measure(label, 13) + 40, 26, 13, "#102620e6")
+	twist_icon(i, 21, y + 13, 24)
+	pen.text(label, 37, y + 13.5, 13, GOLD, "left")
+
+
+## On the pause screen, under the wave line: the twist being fought and what it does.
+func twist_line(y: float) -> void:
+	var i := twist_now()
+	if i < 0:
+		return
+	var label: String = TWISTS[i][1]
+	var line: String = TWISTS[i][2]
+	var nw := pen.measure(label, 15)
+	var lw := minf(pen.measure(line, 14), 316 - nw)
+	var w := nw + lw + 64
+	var x := 210 - w / 2
+	panel_box(x, y, w, 30, 15, "#102620e6")
+	twist_icon(i, x + 20, y + 15, 26)
+	pen.text(label, x + 38, y + 15.5, 15, GOLD, "left")
+	fit(line, x + 48 + nw, y + 15.5, 14, lw, CREAM, "left")

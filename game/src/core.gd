@@ -814,7 +814,7 @@ func slots_at(lv: int, who: int) -> int:
 
 
 func slots() -> int:
-	return slots_at(levels[7], hero)
+	return maxi(1, slots_at(levels[7], hero) - (1 if twisted("quick") else 0))
 
 
 func delay_at(lv: int, who: int) -> float:
@@ -822,7 +822,7 @@ func delay_at(lv: int, who: int) -> float:
 
 
 func delay() -> float:
-	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0) * (1 - TALENT_CHARGE * talent("charge"))
+	return delay_at(levels[7], hero) * (.5 if daily_rule() == "quick" else 1.0) * (1 - TALENT_CHARGE * talent("charge")) * (TWIST_QUICK if twisted("quick") else TWIST_BANK_SLOW if twisted("bank") else 1.0)
 
 
 ## A workshop talent's level, by id.
@@ -1005,7 +1005,6 @@ func area() -> float:
 func reach() -> float:
 	return BASE_REACH * (1 - .1 * levels[5])
 
-
 func need() -> int:
 	return mini(24, 4 + rank * 2)
 
@@ -1054,7 +1053,7 @@ func big_life() -> int:
 
 ## Walking speed from wave 9 on, up to half again.
 func pace() -> float:
-	return 1 + minf(.5, maxi(0, room - 8) * .02)
+	return (1 + minf(.5, maxi(0, room - 8) * .02)) * (TWIST_PACE if twisted("gold") else 1.0)
 
 
 ## Time between attacks for the toy kinds, down to 60% late on.
@@ -1209,6 +1208,78 @@ var relic_due := false
 
 func relic(i: int) -> bool:
 	return relics.has(i)
+
+
+## Chapter twists: from chapter 2 on, each chapter is fought under one rule with an upside and a downside.
+## Each is [id, name, one line for the wave banner, cell of art/ui/icons.webp]. Chapter 1 never has one.
+const TWISTS := [
+	["gold", "황금 비", "코인 2배, 적이 빨라요", 49],
+	["giant", "거인의 날", "큰 적이 적게 나와요, 체력 2배", 2],
+	["quick", "짧은 충전", "충전이 빨라요, 돌진 -1회", 47],
+	["pop", "폭죽 잔치", "쓰러진 적이 터져요, 적이 많아요", 33],
+	["fog", "안개", "공격 예고가 짧아요, 돌진 피해 +1", 11],
+	["stars", "별 소나기", "경험치 1.5배, 적이 자주 쏴요", 3],
+	["crowns", "왕관 행진", "왕관 적이 많아요, 처치 +3 코인", 18],
+	["bank", "벽 튕기기", "튕길수록 피해 +1, 충전 시간 +15%", 9]]
+const TWIST_PACE := 1.2
+const TWIST_GIANT_COUNT := .6
+const TWIST_GIANT_SIZE := 1.3
+const TWIST_GIANT_LIFE := 2
+const TWIST_QUICK := .65
+const TWIST_POP_R := 70.0
+const TWIST_POP_MORE := 1.3
+## Fog: a toy aims this long before it strikes instead of .9 s, and a card soldier's lanes show for this long instead of .58 s.
+const TWIST_FOG_AIM := .55
+const TWIST_FOG_SHOT := .34
+const TWIST_STARS_XP := 1.5
+const TWIST_STARS_WAIT := .8
+const TWIST_CROWN_EVERY := 4
+const TWIST_CROWN_GOLD := 3
+const TWIST_BANK_SLOW := 1.15
+## The twist dealt last, as an index of TWISTS, and the chapter it is for. A run starts with none.
+var twist := -1
+var twist_ch := 0
+
+
+## The twist of the chapter being fought (by room), or -1.
+func twist_now() -> int:
+	@warning_ignore("integer_division")
+	return twist if twist >= 0 and twist_ch == maxi(0, room - 1) / CHAPTER_WAVES + 1 else -1
+
+
+func twisted(id: String) -> bool:
+	var i := twist_now()
+	return i >= 0 and TWISTS[i][0] == id
+
+
+## How long before it shoots a card soldier shows its lanes. Fog shortens it.
+func shot_warn(e: Foe) -> float:
+	return TWIST_FOG_SHOT if e.type == 2 and twisted("fog") else .58
+
+
+## The twist for wave n's chapter if it is dealt already, else -1. The wave banner reads this.
+func twist_for(n: int) -> int:
+	@warning_ignore("integer_division")
+	return twist if twist >= 0 and twist_ch == maxi(0, n - 1) / CHAPTER_WAVES + 1 else -1
+
+
+## Deals the twist of the chapter wave n belongs to, once. A normal run draws it with one rnd call, never the same
+## twist twice in a row. A daily run takes it from the day number, so everyone gets the same ones that day.
+func deal_twist(n: int) -> void:
+	@warning_ignore("integer_division")
+	var ch := maxi(0, n - 1) / CHAPTER_WAVES + 1
+	if ch < 2 or ch == twist_ch:
+		return
+	var count := TWISTS.size()
+	var today: Dictionary = run_kit.get("daily", {})
+	if today.size():
+		# Steps of 3 out of 8 never give the same twist to two chapters in a row.
+		twist = posmod(int(today.day) * 5 + ch * 3, count)
+	else:
+		var before := twist
+		var k := int(rnd.call() * (count - (1 if before >= 0 else 0)))
+		twist = k + 1 if before >= 0 and k >= before else k
+	twist_ch = ch
 
 
 func evo(i: int) -> bool:

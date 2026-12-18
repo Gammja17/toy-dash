@@ -183,7 +183,7 @@ func inset(o: Pt, w: Edge) -> float:
 
 ## A foe's body radius. Its middle keeps this far off the fence and the pillars, so none of it shows past the rail.
 func body_r(type: int, big: bool) -> float:
-	return 32.0 if type == 4 or big else 19.0
+	return 32.0 if type == 4 or big else 19.0 * (TWIST_GIANT_SIZE if type < 4 and twisted("giant") else 1.0)
 
 
 func body_pad(e: Foe, least := 0.0) -> float:
@@ -285,6 +285,7 @@ func vulnerable(e: Foe, source: Pt) -> bool:
 func direct_damage(e: Foe, s: Seg) -> int:
 	var weak := (s.a.x - e.x) * cos(e.angle) + (s.a.y - e.y) * sin(e.angle) < 0
 	var n: int = base_damage() + combo_bonus() + (s.banks + (bank_bonus() if s.banks > 0 else 0) if power() == 2 else 0) + (levels[12] if weak else 0) + (2 if leads(e) and s.ric else 0)
+	n += (1 if twisted("fog") else 0) + (s.banks if twisted("bank") else 0)
 	if relics.is_empty():
 		return n
 	n += (1 if relic(RELIC_GLASS) else 0) + (1 if relic(RELIC_FULL) and hp >= cap else 0)

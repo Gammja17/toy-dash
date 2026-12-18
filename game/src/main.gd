@@ -658,7 +658,7 @@ func _threat(e: Foe, hit: bool) -> void:
 		for d in [-1, 1]:
 			var r := e.r
 			pen.poly([e.x + d * (r + 10), e.y - 9, e.x + d * (r + 2), e.y, e.x + d * (r + 10), e.y + 9, e.x + d * (r + 7), e.y], GOLD)
-	elif (e.t < .58 or e.aim or e.rush or e.rounds) and not first:
+	elif (e.t < shot_warn(e) or e.aim or e.rush or e.rounds) and not first:
 		var x := e.x + e.r * (1.5 if MOBS.has(foe_sprite(e)) else 1.1)
 		var y := e.y - e.r * .83 - 2 * sin(time * 24)
 		# The pop-in is held at its fullest frame while the threat lasts.
@@ -1499,7 +1499,7 @@ func _fight(guide: Array[Seg]) -> void:
 	for i in 26:
 		pen.ring(28 + 73 * i % 360, 120 + fmod(i * 177 + time * 9, 564), 1 + i % 2 * .6, "#d4ffad55")
 	for e in foes:
-		if (e.type == 2 or e.guard and e.plan != "charge" and not e.rush) and e.t < .58:
+		if (e.type == 2 or e.guard and e.plan != "charge" and not e.rush) and e.t < shot_warn(e):
 			var fan := (10 if e.h <= e.full / 2.0 else 7) if e.guard else 3
 			for i in fan:
 				_shot_lane(e, (e.fan if e.fan_set else e.angle) + TAU * i / fan if e.guard else e.angle + (i - (fan - 1) / 2.0) * .29, 148)
@@ -1691,13 +1691,17 @@ func _hud(route: Array[Seg]) -> void:
 		pen.text("다음  " + next[0], 140, ny + 10.5, 12, ICE if next[0] == "빈틈!" else "#ffb277", "left")
 		pen.box(236, ny + 8, 44, 5, 2.5, "#3b5348")
 		pen.box(236, ny + 8, 44 * next[1], 5, 2.5, ICE if next[0] == "빈틈!" else "#ffb277")
+	# The chapter's twist under the bar, or under the boss bar when that sits at the top.
+	twist_tag(145.0 if chief and not drag and p.y >= 177 else 97.0)
 	# The banner dims the field, but notes between waves stay bright on top of it.
 	if rest > 0 and not drag and mode == "rest":
 		wave_banner()
 	if first and not drag and mode != "pick":
 		first_guide()
-	if msg.size() and msg.end > clock and not drag:
-		var top := 167.0 if chief else 109.0
+	# Not under the cards: the clock stands still while picking, so a note waits and shows after.
+	if msg.size() and msg.end > clock and not drag and mode != "pick":
+		# Notes sit under the twist tag when a chapter has one.
+		var top := (167.0 if chief else 109.0) + (24.0 if twist_now() >= 0 else 0.0)
 		if msg.get("line", ""):
 			panel_box(63, top, 294, 62, 15, "#0a1828f2")
 			pen.text(msg.t, 210, top + 20, 16, msg.col)

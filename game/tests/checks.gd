@@ -687,6 +687,7 @@ func _ready() -> void:
 	_chapters()
 	_bosses()
 	_relics()
+	_twists()
 	_polish()
 	clear()
 	print("failed ", failed)
@@ -2945,4 +2946,278 @@ func _polish() -> void:
 	g.first = false
 	expect("a first run has no old best to pass", not g.record_wave(1))
 	drop(g)
+	clear()
+
+
+## Index of the chapter twist named id.
+func _twist_id(g: Node2D, id: String) -> int:
+	for i in g.TWISTS.size():
+		if g.TWISTS[i][0] == id:
+			return i
+	return -1
+
+
+## A run on wave n under the twist named id ("" for none), its field left empty.
+func _twist_at(id: String, n: int) -> Node2D:
+	var g := fresh()
+	g.start({})
+	g.first = false
+	g.room = n - 1
+	g.twist = _twist_id(g, id) if id else -1
+	g.twist_ch = (n - 1) / g.CHAPTER_WAVES + 1 if id else 0
+	g.next_wave()
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	return g
+
+
+## Chapter twists: none in chapter 1, one seeded draw per chapter from chapter 2, the day's for a daily run,
+## and what each of the eight does.
+func _twists() -> void:
+	clear()
+	var g := fresh()
+	expect("eight twists, each with a name, a line and an icon", g.TWISTS.size() == 8 and g.TWISTS.all(func(t: Array) -> bool: return t[1] != "" and t[2] != "" and t[3] >= 0 and t[3] < 63))
+	g.start({})
+	g.first = false
+	var none := true
+	for n in 4:
+		g.foes.clear()
+		g.portals.clear()
+		g.spawn_left = 0
+		g.rest_now()
+		none = none and g.twist == -1 and g.twist_now() == -1
+		g.next_wave()
+	expect("chapter 1 has no twist", none and g.room == 5 and g.twist_now() == -1)
+	g.foes.clear()
+	g.portals.clear()
+	var rolls: int = g.rolls
+	g.rest_now()
+	expect("the boss rest of wave 5 deals chapter 2's twist with one draw", g.rolls == rolls + 1 and g.twist >= 0 and g.twist_ch == 2)
+	expect("the banner of wave 6 knows it, the rest still has none", g.twist_for(6) == g.twist and g.twist_now() == -1)
+	var first_twist: int = g.twist
+	g.ui_time += 1.0
+	g.frame(.3)
+	expect("the banner with the twist draws", g.mode in ["rest", "pick"])
+	g.mode = "rest"
+	g.chest_due = false
+	g.relic_due = false
+	g.rest = .01
+	g.frame(.016)
+	expect("wave 6 is fought under it", g.room == 6 and g.twist_now() == first_twist)
+	g.frame(.016)
+	expect("the fight tag draws", g.mode == "play")
+	g.pause()
+	g.frame(.016)
+	expect("the pause line draws", g.mode == "pause")
+	g._resume()
+	rolls = g.rolls
+	g.rest_now()
+	expect("a wave inside the chapter deals nothing", g.twist == first_twist and g.twist_ch == 2)
+	g.room = 10
+	g.rest_now()
+	expect("the next chapter gets a new twist", g.twist_ch == 3 and g.twist >= 0 and g.twist != first_twist and g.twist_now() == -1)
+	g.room = 11
+	expect("and wave 11 is fought under the new one", g.twist_now() == g.twist and g.twist_now() != first_twist)
+	drop(g)
+	# The same seed deals the same twists; over many seeds every twist comes up and never twice in a row.
+	var seen := {}
+	var twice := false
+	var same := true
+	for s in 40:
+		var a := fresh()
+		a.prepare({"seed": s + 1})
+		a.start({})
+		a.room = 5
+		a.rest_now()
+		var t2: int = a.twist
+		a.room = 10
+		a.rest_now()
+		twice = twice or a.twist == t2
+		seen[t2] = true
+		seen[a.twist] = true
+		var b := fresh()
+		b.prepare({"seed": s + 1})
+		b.start({})
+		b.room = 5
+		b.rest_now()
+		same = same and b.twist == t2
+		drop(a)
+		drop(b)
+	expect("the same seed deals the same twist", same)
+	expect("every twist comes up", seen.size() == 8)
+	expect("no chapter repeats the one before", not twice)
+	# A skipped start opens on wave 5, still chapter 1.
+	g = fresh()
+	g.start({"skip": true})
+	expect("a skipped start has no twist on wave 5", g.room == 5 and g.twist == -1)
+	drop(g)
+	# Daily runs take the twist from the day, with no draw.
+	g = fresh()
+	var found := -1
+	for k in 400:
+		if g.daily_of(20800 + k).start == 11:
+			found = 20800 + k
+			break
+	var d: Dictionary = g.daily_of(found)
+	g.prepare({"seed": 3})
+	g.start({"daily": d})
+	var day_twist: int = g.twist
+	expect("a daily run on wave 11 opens with chapter 3's twist", g.room == 11 and g.twist_ch == 3 and g.twist_now() >= 0)
+	expect("and a note names it", g.msg.size() and g.msg.t == g.TWISTS[day_twist][1])
+	rolls = g.rolls
+	g.room = 15
+	g.rest_now()
+	expect("its next chapter takes the day's too, with no draw", g.rolls == rolls and g.twist_ch == 4 and g.twist != day_twist)
+	drop(g)
+	g = fresh()
+	g.prepare({"seed": 99})
+	g.start({"daily": d})
+	expect("everyone gets the same twist that day", g.twist == day_twist)
+	drop(g)
+
+	# 황금 비: coins x2, faster walking.
+	var plain := _twist_at("", 6)
+	g = _twist_at("gold", 6)
+	var bank0: int = plain.bank
+	plain.pay(10)
+	var bank1: int = g.bank
+	g.pay(10)
+	expect("황금 비 pays twice the coins", g.bank - bank1 == 2 * (plain.bank - bank0) and plain.bank - bank0 == 10)
+	expect("and toys walk faster", is_equal_approx(g.pace(), plain.pace() * g.TWIST_PACE))
+	# It ends with its chapter.
+	g.room = 11
+	expect("황금 비 ends with its chapter", is_equal_approx(g.pace(), 1.0 + minf(.5, 3 * .02)) and not g.twisted("gold"))
+	drop(g)
+	drop(plain)
+
+	# 거인의 날: fewer, bigger, tougher, more XP each.
+	plain = _twist_at("", 7)
+	g = _twist_at("giant", 7)
+	expect("거인의 날 sends fewer toys", g.spawn_count == ceili(plain.spawn_count * g.TWIST_GIANT_COUNT) and g.spawn_count < plain.spawn_count)
+	g.enemy(1, 210, 300, 1.0)
+	plain.enemy(1, 210, 300, 1.0)
+	var big: Core.Foe = g.foes[-1]
+	var small: Core.Foe = plain.foes[-1]
+	expect("bigger", is_equal_approx(big.r, small.r * g.TWIST_GIANT_SIZE))
+	expect("with twice the life", big.h == small.h * 2 and big.full == big.h)
+	g.enemy(7, 210, 500, 1.0)
+	expect("special toys keep their size", is_equal_approx(g.foes[-1].r, 19.0))
+	g.gems.clear()
+	plain.gems.clear()
+	g.drop(big)
+	plain.drop(small)
+	var xp_big := 0.0
+	for q: Core.Gem in g.gems:
+		xp_big += q.v
+	expect("and twice the XP each", g.gems.size() == 2 * plain.gems.size() and is_equal_approx(xp_big, 2.0))
+	drop(g)
+	drop(plain)
+
+	# 짧은 충전: faster refill, one dash fewer, from the chapter's first wave.
+	plain = _twist_at("", 6)
+	g = fresh()
+	g.start({})
+	g.first = false
+	g.room = 5
+	g.twist = _twist_id(g, "quick")
+	g.twist_ch = 2
+	g.next_wave()
+	expect("짧은 충전 takes one dash away", g.slots() == plain.slots() - 1 and g.charges == g.slots())
+	expect("and refills faster", is_equal_approx(g.delay(), plain.delay() * g.TWIST_QUICK))
+	g.room = 11
+	expect("the dashes come back after its chapter", g.slots() == plain.slots())
+	drop(g)
+	drop(plain)
+
+	# 폭죽 잔치: more toys, and a toy that falls bursts on its neighbours.
+	plain = _twist_at("", 7)
+	g = _twist_at("pop", 7)
+	expect("폭죽 잔치 sends more toys", g.spawn_count == ceili(plain.spawn_count * g.TWIST_POP_MORE))
+	var a := _foe(g, 200, 300, 1)
+	var near := _foe(g, 250, 300, 2)
+	var far := _foe(g, 380, 620, 2)
+	g.harm(a, 1, Core.Pt.new(200, 380))
+	expect("a falling toy knocks one off its neighbour", a.h <= 0 and near.h == 1 and far.h == 2)
+	var b := _foe(plain, 200, 300, 1)
+	var c := _foe(plain, 250, 300, 2)
+	plain.harm(b, 1, Core.Pt.new(200, 380))
+	expect("without the twist it does not", b.h <= 0 and c.h == 2)
+	g.foes.clear()
+	var row := []
+	for i in 6:
+		row.append(_foe(g, 70 + i * 55, 300, 1))
+	g.harm(row[0], 1, Core.Pt.new(70, 380))
+	expect("bursts set off bursts, but only so deep", row[1].h <= 0 and row[2].h <= 0 and row[3].h == 1 and row[5].h == 1)
+	drop(g)
+	drop(plain)
+
+	# 안개: shorter warnings, +1 dash damage.
+	plain = _twist_at("", 6)
+	g = _twist_at("fog", 6)
+	var card := _foe(g, 210, 300, 3, 2)
+	var card0 := _foe(plain, 210, 300, 3, 2)
+	expect("안개 shows a card soldier's lanes later", is_equal_approx(g.shot_warn(card), g.TWIST_FOG_SHOT) and is_equal_approx(plain.shot_warn(card0), .58))
+	var frog := _foe(g, 210, 300, 3, 7)
+	var frog0 := _foe(plain, 210, 300, 3, 7)
+	frog.t = .7
+	frog0.t = .7
+	g._special_step(frog, .001, false)
+	plain._special_step(frog0, .001, false)
+	expect("a frog aims later", frog.aim == null and frog0.aim != null)
+	var seg := _seg(210, 400, 210, 250, "enemy", card)
+	expect("and the dash hits 1 harder", g.direct_damage(card, seg) == plain.direct_damage(card0, seg) + 1)
+	drop(g)
+	drop(plain)
+
+	# 별 소나기: half again the shards and XP, toys attack more often.
+	plain = _twist_at("", 6)
+	g = _twist_at("stars", 6)
+	a = _foe(g, 210, 300, 1)
+	b = _foe(plain, 210, 300, 1)
+	expect("별 소나기 toys attack more often", is_equal_approx(a.cd, b.cd * g.TWIST_STARS_WAIT))
+	g.gems.clear()
+	plain.gems.clear()
+	g.drop(a)
+	plain.drop(b)
+	var xp_star := 0.0
+	for q: Core.Gem in g.gems:
+		xp_star += q.v
+	expect("more shards and half again the XP", g.gems.size() == 6 and plain.gems.size() == 4 and is_equal_approx(xp_star, 1.5))
+	drop(g)
+	drop(plain)
+
+	# 왕관 행진: crowns from wave 6, more of them, more coins each.
+	plain = _twist_at("", 6)
+	g = _twist_at("crowns", 6)
+	g.spawned = 0
+	plain.spawned = 0
+	for i in 8:
+		g.enemy(1, 60 + i * 40, 300, 1.0)
+		plain.enemy(1, 60 + i * 40, 300, 1.0)
+	expect("왕관 행진 crowns one in four from wave 6", g.foes.filter(func(e: Core.Foe) -> bool: return e.elite).size() == 2 and not plain.foes.any(func(e: Core.Foe) -> bool: return e.elite))
+	var crowned: Core.Foe = g.foes.filter(func(e: Core.Foe) -> bool: return e.elite)[0]
+	crowned.shell = false
+	var other := _foe(plain, 210, 500, 1)
+	other.elite = true
+	bank0 = plain.bank
+	bank1 = g.bank
+	g.harm(crowned, 99, Core.Pt.new(crowned.x, crowned.y + 60))
+	plain.harm(other, 99, Core.Pt.new(other.x, other.y + 60))
+	expect("and a crowned kill pays 3 more", g.bank - bank1 == plain.bank - bank0 + g.TWIST_CROWN_GOLD)
+	drop(g)
+	drop(plain)
+
+	# 벽 튕기기: each wall bounce before a hit adds 1, dashes charge slower.
+	plain = _twist_at("", 6)
+	g = _twist_at("bank", 6)
+	a = _foe(g, 210, 300, 9)
+	b = _foe(plain, 210, 300, 9)
+	seg = _seg(210, 400, 210, 250, "enemy", a)
+	seg.banks = 2
+	var flat := _seg(210, 400, 210, 250, "enemy", a)
+	expect("벽 튕기기 adds 1 a bounce", g.direct_damage(a, seg) == plain.direct_damage(b, seg) + 2 and g.direct_damage(a, flat) == plain.direct_damage(b, flat))
+	expect("and a dash charges slower", is_equal_approx(g.delay(), plain.delay() * g.TWIST_BANK_SLOW) and is_equal_approx(g.reach(), plain.reach()))
+	drop(g)
+	drop(plain)
 	clear()

@@ -113,6 +113,10 @@ func start(kit := {}) -> void:
 		run_kit.gold = false
 	# The boss order: a daily run shares the day's, any other run draws its own.
 	boss_deal = int(today.day) & 0xFFFF if today.size() else int(rnd.call() * 65536)
+	# Chapter twists start over. A daily run that opens past chapter 1 gets its chapter's twist at once.
+	twist = -1
+	twist_ch = 0
+	deal_twist(room + 1)
 	# Greed held from the start costs its hearts too.
 	cap = maxi(2, cap - greed())
 	hp = cap
@@ -147,6 +151,9 @@ func start(kit := {}) -> void:
 	drop_menu()
 	fight_sheets = true
 	next_wave()
+	# No banner comes before the first wave, so a note names a twist the run opens with.
+	if twist_now() >= 0:
+		note(TWISTS[twist][1], GOLD, TWISTS[twist][2], 2.4)
 
 
 func fresh() -> void:
@@ -172,6 +179,9 @@ func next_wave() -> void:
 	wave_hurt = false
 	if room % CHAPTER_WAVES == 1:
 		chapter_from = run_time
+		# The dash count of a new chapter's twist counts from its first wave.
+		if twist_now() >= 0:
+			fresh()
 	online.log_event("wave_reached", {"wave": room})
 	mission("wave", room, true)
 	# Each hero's first trip to wave 10 pays once.
@@ -190,6 +200,10 @@ func next_wave() -> void:
 	spawn_left = 0 if boss else mini(36, 5 + 2 * room)
 	if run_kit.get("daily", {}).get("rule") == "crowd":
 		spawn_left = spawn_left * 3 / 2
+	if not boss and twisted("giant"):
+		spawn_left = ceili(spawn_left * TWIST_GIANT_COUNT)
+	elif not boss and twisted("pop"):
+		spawn_left = ceili(spawn_left * TWIST_POP_MORE)
 	spawn_count = 1 if boss else spawn_left
 	if relic(RELIC_GUARD) and not first:
 		inv = maxf(inv, RELIC_GUARD_TIME)
@@ -371,6 +385,8 @@ func enemy(type: int, x: float, y: float, t: float, mini := false, plain := fals
 	var life: int = boss_life() if type == 4 else foe_life(type)
 	if mini:
 		life = big_life()
+	elif type < 4 and twisted("giant"):
+		life *= TWIST_GIANT_LIFE
 	var e := Foe.new(x, y)
 	keep(e, maxf(48 if type == 6 else 53 if type == 4 else 6, body_r(type, mini)))
 	e.type = type
@@ -381,14 +397,18 @@ func enemy(type: int, x: float, y: float, t: float, mini := false, plain := fals
 	e.full = life
 	e.r = body_r(type, mini)
 	e.cd = KINDS[type][2] * fury() if KINDS.has(type) else [0, 2, 2.4, 3, 1.7][type] * maxf(.56, 1 - room * .018 + maxi(0, 5 - room) * .105)
+	if twisted("stars"):
+		e.cd *= TWIST_STARS_WAIT
 	e.angle = atan2(p.y - e.y, p.x - e.x)
 	if e.guard:
 		e.slam_wait = SLAM_FIRST
 	foes.append(e)
 	e.side = 1 if (foes.size() + room) % 2 else -1
-	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini and not plain:
+	if (room >= ELITE_FROM or twisted("crowns")) and not first and type != 4 and type != 12 and not mini and not plain:
 		spawned += 1
 		var every := maxi(3, elite_every() - 3) if relic(RELIC_CROWN) else elite_every()
+		if twisted("crowns"):
+			every = mini(every, TWIST_CROWN_EVERY)
 		if spawned % every == 0:
 			@warning_ignore("integer_division")
 			_crown_up(e, (spawned / every) % (5 if room >= ELITE_MORE else 3))
@@ -548,6 +568,9 @@ func rest_now() -> void:
 		rest += .95
 		warm_field(index_for(room + 1))
 		begin_morph(index_for(room + 1))
+	# The next chapter's twist is dealt as its banner comes up.
+	if room % CHAPTER_WAVES == 0:
+		deal_twist(room + 1)
 
 
 ## Clean waves in a row pay one more each, up to the cap.
@@ -585,7 +608,7 @@ func mission(kind: String, n: int, top := false) -> void:
 
 
 func pay(n: float) -> void:
-	gold_part += n * (1 + GREED_GOLD * greed()) * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0) * (1 + TALENT_COIN * talent("coin")) * (1 + BOON_GOLD_MORE if boon() == BOON_GOLD else 1.0)
+	gold_part += n * (1 + GREED_GOLD * greed()) * (1.5 if run_kit.get("gold", false) else 1.0) * (1.25 if power() == 7 else 1.0) * (2.0 if run_kit.get("daily", {}).get("rule") == "rich" else 1.0) * (1 + TALENT_COIN * talent("coin")) * (1 + BOON_GOLD_MORE if boon() == BOON_GOLD else 1.0) * (2.0 if twisted("gold") else 1.0)
 	var coins := floori(gold_part)
 	gold_part -= coins
 	bank += coins
@@ -707,7 +730,9 @@ func drop(e: Foe) -> void:
 	if value >= 0:
 		_item(e, value, keep(Pt.new(e.x + (-26 if e.x > 210 else 26), e.y), ITEM_PAD))
 	var total := 6 if leads(e) else 2 if e.type == 3 else 1
-	var count := mini(12, total * 4)
+	if e.type < 4 and not e.mini and twisted("giant"):
+		total *= 2
+	var count := mini(12, total * (6 if twisted("stars") else 4))
 	var angle: float = rnd.call() * TAU
 	for i in count:
 		var q: Gem
@@ -723,7 +748,7 @@ func drop(e: Foe) -> void:
 					break
 			if clear:
 				break
-		q.v = float(total) / count
+		q.v = float(total) * (TWIST_STARS_XP if twisted("stars") else 1.0) / count
 		q.ox = e.x
 		q.oy = e.y
 		q.at = time
@@ -1364,6 +1389,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		for o in foes:
 			if o != e and o.h > 0 and span(o, e) < 98:
 				harm(o, 2, e)
+	if twisted("pop"):
+		_twist_pop(e)
 	if e.elite and e.rank == 3:
 		_split_up(e)
 	if e.elite and e.rank == 4:
@@ -1403,7 +1430,7 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		life_elites += 1
 		run_elites += 1
 		mission("elites", 1)
-		pay(2 + (RELIC_CROWN_GOLD if relic(RELIC_CROWN) else 0))
+		pay(2 + (RELIC_CROWN_GOLD if relic(RELIC_CROWN) else 0) + (TWIST_CROWN_GOLD if twisted("crowns") else 0))
 		add_score(100 * room)
 		# A ring in the crown's colour bursts from where it fell.
 		for k in [1.0, 1.7]:
@@ -1527,6 +1554,23 @@ func _dash_kill(e: Foe) -> void:
 			from = next
 		if done.size() > 1:
 			chime([1319, 1760, 2093].slice(0, done.size() - 1), .03, .03)
+
+
+## The fireworks twist: any toy that falls bursts and knocks 1 off those next to it. What that knocks out bursts
+## too, up to POP_CHAIN deep. Only act() pictures, so no shared random numbers are drawn.
+var twist_depth := 0
+
+
+func _twist_pop(e: Foe) -> void:
+	act("blast", e.x, e.y, {"r": TWIST_POP_R * .8})
+	act("ring", e.x, e.y, {"col": "#ffb35c", "r": TWIST_POP_R})
+	if twist_depth >= POP_CHAIN:
+		return
+	twist_depth += 1
+	for o in foes:
+		if o != e and o.h > 0 and span(o, e) < TWIST_POP_R + o.r:
+			harm(o, 1, e)
+	twist_depth -= 1
 
 
 ## The fireworks evolution: what a pop knocks out pops too, a little smaller, up to POP_CHAIN deep.
@@ -1958,7 +2002,7 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 			e.rounds -= 1
 			e.t = .115 if e.rounds else e.cd
 		return
-	if not e.aim and e.t <= .9:
+	if not e.aim and e.t <= (TWIST_FOG_AIM if twisted("fog") and not e.mini and not leads(e) else .9):
 		e.aim = Aim.new(p.x, p.y)
 		cast_sound(e)
 		e.angle = atan2(p.y - e.y, p.x - e.x)
