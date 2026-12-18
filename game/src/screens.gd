@@ -1358,7 +1358,11 @@ func capsule_art(x: float, y: float, r: float, grade: int, tilt := 0.0, open := 
 func _rv(name: String) -> Texture2D:
 	if not reveal_tex.has(name):
 		var path := "res://art/ui/capsule/reveal/%s.webp" % name
-		reveal_tex[name] = load(path) if ResourceLoader.exists(path) else null
+		# On the web this art comes in a second file after the game starts (main.gd _fetch_capsule_art).
+		# Until it is there the show draws its plain shapes, and a later look finds the art.
+		if not ResourceLoader.exists(path):
+			return null
+		reveal_tex[name] = load(path)
 	return reveal_tex[name]
 
 

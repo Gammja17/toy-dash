@@ -33,6 +33,24 @@ func _ready() -> void:
 	mode = "title" if show_title else "home"
 	if OS.is_debug_build() and OS.has_feature("pc"):
 		_debug_panel()
+	if OS.has_feature("web"):
+		_fetch_capsule_art()
+
+
+## The capsule show's art is the largest part of the game and only the capsule screen uses it, so on the web it
+## is left out of the first download (tools/publish.cjs) and fetched from the same folder once the game is up.
+func _fetch_capsule_art() -> void:
+	var page: Variant = JavaScriptBridge.eval("location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '')", true)
+	if not page is String:
+		return
+	var fetch := HTTPRequest.new()
+	fetch.download_file = "user://capsule.pck"
+	add_child(fetch)
+	fetch.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+			ProjectSettings.load_resource_pack("user://capsule.pck", false)
+		fetch.queue_free())
+	fetch.request((page as String) + "capsule.pck")
 
 
 ## The sliders for the cartoon light get a real window next to the game.

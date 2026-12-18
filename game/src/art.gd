@@ -480,6 +480,8 @@ var vfx_sheets := {}
 var add_look: CanvasItemMaterial
 ## Pre-lit effects that are really objects (the XP shard) get a line like the toys. One material per effect.
 const EDGED := ["gem"]
+## What enemies throw gets a thicker red line instead, so it reads as an attack at a glance.
+const DANGER := ["shot_ball", "shot_card", "shot_block", "extra_tin_lid"]
 var edge_looks := {}
 
 
@@ -509,7 +511,7 @@ func vfx(id: String, x: float, y: float, t: float, a := 0.0, k := 1.0) -> bool:
 		pen.rotate(a)
 	pen.shader(add_look.get_rid())
 	pen.part(pair[1], from, -w * o.ox, -w * o.oy, w, w)
-	pen.shader(_edge_look(id, o.game, cell) if EDGED.has(id) else RID())
+	pen.shader(_edge_look(id, o.game, cell) if EDGED.has(id) or DANGER.has(id) else RID())
 	pen.part(pair[0], from, -w * o.ox, -w * o.oy, w, w)
 	pen.shader(RID())
 	pen.restore()
@@ -520,8 +522,10 @@ func _edge_look(id: String, game: float, cell: float) -> RID:
 	if not edge_looks.has(id):
 		var look := ShaderMaterial.new()
 		look.shader = load("res://shaders/edge.gdshader")
-		look.set_shader_parameter("line", hero_line() * cell / game)
+		var danger := DANGER.has(id)
+		look.set_shader_parameter("line", hero_line() * cell / game * (1.7 if danger else 1.0))
 		look.set_shader_parameter("dark", looks.toy.dark)
+		look.set_shader_parameter("own", 0.0 if danger else 1.0)
 		edge_looks[id] = look
 	return (edge_looks[id] as ShaderMaterial).get_rid()
 
@@ -549,7 +553,7 @@ func extra(id: String, f: int, x: float, y: float, a := 0.0, k := 1.0) -> void:
 	pen.translate(x, y)
 	pen.rotate(a)
 	pen.scale(k / 2, k / 2)
-	pen.shader(_edge_look("extra_" + id, w / 2, w) if EXTRA_EDGED.has(id) else RID())
+	pen.shader(_edge_look("extra_" + id, w / 2, w) if EXTRA_EDGED.has(id) or DANGER.has("extra_" + id) else RID())
 	pen.part(extra_sheet(id), Rect2(clampi(f, 0, o.frames - 1) * (w + 2 * pad) + pad, pad, w, o.h), -o.ox, -o.oy, w, o.h)
 	pen.shader(RID())
 	pen.restore()
