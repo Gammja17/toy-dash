@@ -335,6 +335,16 @@ func shaded(points: PackedVector2Array, colors: PackedColorArray) -> void:
 	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, colors)
 
 
+## A band of triangles from points that alternate between its two edges, with a colour at every point.
+## Cheaper than shaded() because nothing has to be triangulated.
+func strip(points: PackedVector2Array, colors: PackedColorArray) -> void:
+	_sync()
+	var index := PackedInt32Array()
+	for i in range(0, points.size() - 2, 2):
+		index.append_array([i, i + 1, i + 2, i + 1, i + 3, i + 2])
+	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, colors)
+
+
 func stroke(points: PackedVector2Array, color: Variant, w: float, closed := false) -> void:
 	_sync()
 	if closed:
@@ -494,6 +504,15 @@ func textured(points: PackedVector2Array, uvs: PackedVector2Array, texture: Text
 	for i in range(1, points.size() - 1):
 		index.append_array([0, i, i + 1])
 	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, PackedColorArray([tint]), uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
+
+
+## Quads, four corners each, with a colour at every corner. A shader may read those colours as data.
+func quads(points: PackedVector2Array, uvs: PackedVector2Array, colors: PackedColorArray, texture: Texture2D) -> void:
+	_sync()
+	var index := PackedInt32Array()
+	for i in range(0, points.size(), 4):
+		index.append_array([i, i + 1, i + 2, i, i + 2, i + 3])
+	RenderingServer.canvas_item_add_triangle_array(_ci, index, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
 
 
 func measure(t: String, n: float) -> float:

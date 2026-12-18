@@ -357,6 +357,24 @@ func bump_sound(kind: String, power: int, x: float) -> void:
 		duck()
 
 
+## Weight under a body blow: a low thump that deepens down the dash, a crack on a kill that climbs with each one,
+## and a heavy boom on a boss.
+func blow_sound(n: int, dead: bool, boss: bool, kos: int, x: float) -> void:
+	var pan := (x - 210) / 540
+	var step := mini(n, 8) - 1
+	pluck(110 - step * 4, .15, .055 + .007 * step, "sine", 0, 38)
+	if n >= 3:
+		sample("impact_4", .1 + .02 * mini(n - 2, 6), .92 + .05 * mini(n, 8), .04, "blow", pan)
+	if dead:
+		var lift := mini(kos, 8) - 1
+		pluck(1900 + 160 * lift, .04, .02, "square", 0, 520)
+		pluck(523.25 * pow(2, lift * 2 / 12.0), .09, .022, "triangle", .012, 784 * pow(2, lift * 2 / 12.0))
+	if boss:
+		sample("impact_4", .42, .7, .06, "blowBoss", pan)
+		sample("thud3", .3, .6, .06, "blowThud", pan)
+		pluck(72, .34, .15, "sine", 0, 30)
+
+
 func finish_sound() -> void:
 	pluck(98, .55, .15, "sine", 0, 36)
 	pluck(392, .5, .03, "triangle", .05, 784)

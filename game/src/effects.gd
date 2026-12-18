@@ -9,7 +9,7 @@ const BUMPS := {
 	"shield": {"life": .24, "cols": ["#f4fbff", "#b4d6ee", "#6f9cc4"], "chips": 4, "spread": 2.2, "reach": 26.0, "flat": .32},
 	"kill": {"life": .36, "cols": ["#fffbe8", "#ffcf62", "#f58a34"], "chips": 11, "spread": 4.4, "reach": 46.0, "flat": .31}}
 const SQUASH_TIME := .15
-const ACT_LIFE := {"level": .6, "muzzle": .2, "ring": .3, "slash": .24, "blast": .55, "splash": .5, "warpOut": .32, "warpIn": .5, "dust": .36, "cut": .2, "heart": .75}
+const ACT_LIFE := {"level": .6, "muzzle": .2, "ring": .3, "slash": .24, "blast": .55, "splash": .5, "warpOut": .32, "warpIn": .5, "dust": .36, "cut": .2, "heart": .75, "cards": .75, "spit_land": .42}
 const DEATH_HOLD := .6
 const DEATH_LAND := 1.02
 
@@ -20,6 +20,15 @@ var squash_flat := 0.0
 var squash_angle := 0.0
 var act_seed := 0
 var red_edge: Texture2D
+## Hit feel, drawing only: a camera push along the blow, a zoom kick on kills and a warm edge on a big sweep.
+## None of it touches the fight or the shared random numbers.
+var feel_x := 0.0
+var feel_y := 0.0
+var feel_zoom := 0.0
+var feel_edge := 0.0
+## ui_time of the last contact, so the HIT counter can pop.
+var hit_beat := -9.0
+var blows: Array[Dictionary] = []
 
 
 ## The same unordered number for the same input.
@@ -149,6 +158,12 @@ func bump(x: float, y: float, nx: float, ny: float, power: int, kind: String) ->
 	squash_angle = atan2(ny, nx)
 	squash_flat = BUMPS[kind].flat + .012 * mini(power, 6)
 	bump_sound(kind, power, x)
+	if kind == "enemy" or kind == "kill":
+		_blow(x, y, nx, ny, power, kind == "kill")
+	else:
+		# A wall or a shield shoves the view a little into it.
+		_shove(-nx, -ny, 3.5 + .5 * mini(power, 6))
+		feel_zoom = maxf(feel_zoom, .006)
 
 
 ## Stretch along the dash, then one jelly wobble.
@@ -165,11 +180,24 @@ func step_bumps(dt: float) -> void:
 	for o in bumps:
 		o.age += dt
 	squash_age += dt
+	for o in blows:
+		o.age += dt
+	blows = blows.filter(func(o: Dictionary) -> bool: return o.age < o.life)
+	var calm := exp(-dt * 15)
+	feel_x *= calm
+	feel_y *= calm
+	feel_zoom *= exp(-dt * 10)
+	feel_edge = maxf(0, feel_edge - dt / .45)
 
 
 func reset_bumps() -> void:
 	bumps.clear()
 	squash_age = 9
+	blows.clear()
+	feel_x = 0
+	feel_y = 0
+	feel_zoom = 0
+	feel_edge = 0
 
 
 ## [angle, stretch along it, stretch across it]
@@ -187,6 +215,55 @@ func bump_art() -> void:
 			continue
 		# A longer chain of hits throws a bigger burst.
 		vfx("hit_" + o.kind, o.x, o.y, o.age, o.angle, 1 + .08 * mini(o.power - 1, 5))
+	blow_art()
+
+
+func _shove(dx: float, dy: float, n: float) -> void:
+	feel_x = clampf(feel_x + dx * n, -16, 16)
+	feel_y = clampf(feel_y + dy * n, -16, 16)
+
+
+## One body blow of a dash. n is its hit number, the normal points from the enemy to the hero.
+func _blow(x: float, y: float, nx: float, ny: float, n: int, dead: bool) -> void:
+	var e: Foe = null
+	var a := atan2(-ny, -nx)
+	if dash and dash.history.size() and dash.history[-1].foe:
+		var s: Seg = dash.history[-1]
+		e = s.foe
+		if s.d > 0:
+			a = atan2(s.b.y - s.a.y, s.b.x - s.a.x)
+	var boss := e != null and (e.type == 4 or e.mini or e.r >= 30)
+	var kos: int = dash.kos if dash else 1
+	var step := mini(n, 8) - 1
+	_shove(cos(a), sin(a), (7.0 if dead else 4.5) + 1.1 * step + (6.0 if boss else 0.0))
+	feel_zoom = maxf(feel_zoom, (.02 + .005 * mini(kos, 6) if dead else .007 + .002 * step) + (.016 if boss else 0.0))
+	if dead and kos >= 5:
+		feel_edge = 1
+	hit_beat = ui_time
+	if blows.size() >= 12:
+		blows.pop_front()
+	var ex: float = e.x if e else x
+	var ey: float = e.y if e else y
+	var er: float = e.r if e else 19.0
+	blows.append({"x": x, "y": y, "ex": ex, "ey": ey, "r": er, "a": a, "n": n, "kos": kos, "dead": dead, "boss": boss, "age": 0.0,
+		"life": .56 if boss or dead else .4})
+	blow_sound(n, dead, boss, kos, x)
+
+
+## Drawn toy effects only, no shapes from code: a spark thrown along the blow from the third hit, a confetti pop
+## on a kill and a burst of tin and coins on a boss. Each one grows with the hit number of the dash.
+func blow_art() -> void:
+	for o in blows:
+		var n: int = o.n
+		pen.save()
+		pen.alpha = .3 if drag else 1.0
+		if n >= 3 or o.boss:
+			vfx("hit_kill", o.x, o.y, o.age, o.a, (.8 + .08 * mini(n, 8)) * (1.5 if o.boss else 1.0))
+		if o.dead:
+			vfx("pop", o.ex, o.ey - o.r * .3, o.age, 0, (.26 + .025 * mini(o.kos, 8)) * (1.6 if o.boss else 1.0))
+		if o.boss:
+			vfx("tin_burst", o.x, o.y, o.age, 0, .42 if o.dead else .32)
+		pen.restore()
 
 
 # Attack telegraphs, releases and hits
@@ -217,7 +294,7 @@ func step_acts(dt: float) -> void:
 		o.e.y += o.vy * dt
 		o.vx *= k
 		o.vy *= k
-		keep(o.e, 8)
+		keep(o.e, body_pad(o.e, 8))
 		if o.age >= o.life:
 			sprite_effect(o.e.x, o.e.y, 2, o.e.r * 4.4)
 	corpses = corpses.filter(func(o: Corpse) -> bool: return o.age < o.life)
@@ -305,7 +382,7 @@ func lob_art(e: Foe, to: Pt = null) -> void:
 	var x := e.x + (to.x - e.x) * u
 	var y := e.y + (to.y - e.y) * u
 	var h := 66 * sin(u * PI) + 14 * (1 - u)
-	pen.ring(x, y, 5 + 3 * u, "#12181b66")
+	ground_shadow(x, y + 4, 10 + 4 * u, h)
 	# The crocodile lobs a water drop, the others a toy bomb.
 	vfx("shot_ball" if e.type == 8 else "bomb", x, y - h + 8, time, 0, 1.0 if e.type == 8 else 1.25)
 
@@ -366,6 +443,16 @@ func act_art() -> void:
 				vfx("warp_in" if o.kind == "warpIn" else "warp_out", x, y, o.age)
 			"dust":
 				vfx("dust", x, y + 8, o.age)
+			"cards":
+				# The card king's row goes off: each card bursts into confetti as its blast reaches it (main.gd _card_row).
+				for j in o.n + 1:
+					var age := o.age - j * .03
+					var f := 6 if age < 0 else extra_cell("card_stand", age, 14, 21, false)
+					if age < 8 / 16.0:
+						extra("card_stand", f, x + cos(o.a) * o.r * j / o.n, y + sin(o.a) * o.r * j / o.n)
+			"spit_land":
+				# As wide as the spot it hurt (the sheet's ring is 34 px across at its widest), a little low like "dust".
+				extra("spit_land", extra_cell("spit_land", o.age, 0, 9, false), x, y + 8, 0, o.r / 17.0)
 			"heart":
 				# The lost heart jumps up and splits.
 				var hop := 34 * sin(minf(1, t * 1.5) * PI * .5)
@@ -391,8 +478,15 @@ func corpse_art() -> void:
 		pen.translate(o.e.x, o.e.y - 26 * sin(t * PI))
 		# A toy tips over by itself, so it hardly spins.
 		o.e.fallen = t
+		# It swells for a moment, stretched along its flight, then shrinks away.
+		var fly := atan2(o.vy, o.vx)
+		var go := .34 * maxf(0, 1 - t * 3)
+		pen.rotate(fly)
+		pen.scale(1 + go, 1 - go * .55)
+		pen.rotate(-fly)
 		pen.rotate(o.spin * t * (.2 if MOBS.has(foe_sprite(o.e)) else 1.0))
-		pen.scale(1 - .35 * t * t, 1 - .35 * t * t)
+		var pop := (1 + .28 * maxf(0, 1 - t * 4)) * (1 - .35 * t * t)
+		pen.scale(pop, pop)
 		pen.translate(-o.e.x, -o.e.y)
 		draw_foe(o.e, p.x < o.e.x)
 		pen.restore()

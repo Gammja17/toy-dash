@@ -10,12 +10,12 @@ const DAILY_RULES := [
 	["dash", "돌진 +1", "돌진을 한 번 더 쓸 수 있어요"],
 	["augs", "증강 2개", "증강 둘을 들고 시작해요"],
 	["glass", "하트 3칸", "하트는 적지만 점수 +50%"],
-	["rich", "골드 2배", "모으는 골드가 두 배예요"],
+	["rich", "코인 2배", "모으는 코인이 두 배예요"],
 	["crowd", "적이 우르르", "적이 1.5배, 점수 +30%"],
 	["quick", "빠른 충전", "돌진이 두 배 빨리 차올라요"],
 	["trick", "묘기 잔치", "연속 처치, 반사 처치 점수 3배"],
 	["boss", "보스 연전", "모든 웨이브에 보스가 나와요"]]
-## id, title, what counts, goal, gold.
+## id, title, what counts, goal, coins.
 const FEATS := [
 	["k50", "첫 사냥", "kills", 50, 20],
 	["k500", "장난감 청소부", "kills", 500, 60],
@@ -198,6 +198,27 @@ func daily_left() -> String:
 func daily_prize() -> int:
 	var n := daily_run() if daily_paid else daily_run() + 1
 	return DAILY_PRIZE + DAILY_STEP * mini(n - 1, DAILY_STEPS)
+
+
+## The first visit of a day pays a few diamonds. True when it paid just now.
+func attend() -> bool:
+	var day: int = day_now.call()
+	if attend_day == day:
+		return false
+	attend_day = day
+	dia += ATTEND_DIA
+	save()
+	return true
+
+
+## The first clear of each boss wave (5, 10, 15 ...) pays diamonds once. Daily runs do not count.
+## Nothing here touches the fight: no random draw, no score, no hearts.
+func boss_cleared() -> void:
+	if room % 5 or room <= boss_paid or run_kit.has("daily"):
+		return
+	boss_paid = room
+	dia += BOSS_DIA
+	run_dia += BOSS_DIA
 
 
 static func board_before(a: Dictionary, b: Dictionary) -> bool:

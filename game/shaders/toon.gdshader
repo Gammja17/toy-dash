@@ -18,6 +18,7 @@ uniform vec4 ink : source_color = vec4(0.15, 0.11, 0.2, 1.0);
 uniform float own : hint_range(0.0, 1.0) = 1.0;    // 0 draws with ink, 1 with a darker tone of the part beside it
 uniform float dark : hint_range(0.0, 1.0) = 0.5;   // how dark that tone is
 uniform float inner : hint_range(0.0, 1.0) = 0.8;  // strength of the lines inside the toy
+uniform float silhouette = 0.0;                    // 1 paints the whole shape and its line in ink, for a pass drawn underneath
 const float FOLD = 0.018;                          // jump in distance that counts as an edge
 varying vec4 tint;
 
@@ -60,6 +61,9 @@ void fragment() {
 		// Outside the toy the line takes the colour of whatever it touches.
 		c = mix(pen_of(beside.rgb / max(beside.a, 0.001)), c, a);
 		a = max(a, smoothstep(0.3, 0.7, most));
+		if (silhouette > 0.5) {
+			c = mix(pen_of(beside.rgb / max(beside.a, 0.001)), pen_of(body.rgb), body.a);
+		}
 	}
 	COLOR = vec4(min(c, vec3(1.0)) * tint.rgb, a * tint.a);
 }

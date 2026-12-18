@@ -16,6 +16,9 @@ const UNFOLDED := {
 const MORPH_TIME := 1.15
 ## How far each shield reaches to either side, in radians.
 const SHIELD_SPAN := .98
+## How far the middle of a heart or magnet, and of an XP shard, stays off the fence and the pillars.
+const ITEM_PAD := 16.0
+const GEM_PAD := 10.0
 
 
 func index_for(wave: int) -> int:
@@ -71,12 +74,17 @@ func begin_morph(to: int) -> void:
 	chime([392, 523, 659], .085, .032)
 
 
+## Everything that stands on the floor, after the walls or pillars moved. The hero keeps its own line.
 func keep_all() -> void:
 	keep(p)
 	for o in items:
-		keep(o)
+		keep(o, ITEM_PAD)
 	for o in gems:
-		keep(o)
+		keep(o, GEM_PAD)
+	for e in foes:
+		keep(e, body_pad(e))
+	for o in portals:
+		keep(o, body_r(o.type, o.mini))
 
 
 ## The arena bends into the next one during the rest. Walls and pillars are solid all the way.
@@ -173,14 +181,63 @@ func inset(o: Pt, w: Edge) -> float:
 	return (o.x - w.x) * w.nx + (o.y - w.y) * w.ny
 
 
-## Push a point back inside the walls and out of the pillars.
+## A foe's body radius. Its middle keeps this far off the fence and the pillars, so none of it shows past the rail.
+func body_r(type: int, big: bool) -> float:
+	return 32.0 if type == 4 or big else 19.0
+
+
+func body_pad(e: Foe, least := 0.0) -> float:
+	return maxf(least, e.r)
+
+
+## Push a point back inside the walls and out of the pillars, `pad` clear of both.
+## Only the part of the move that points into a wall is taken away, so things slide along it.
+## The fence goes last: if a pillar stands too close to it, the fence wins.
 func keep(o: Pt, pad := 0.0) -> Pt:
+	_fence_in(o, pad)
+	for i in (3 if rocks.size() else 0):
+		_rocks_out(o, pad)
+		_fence_in(o, pad)
+	# Too big for the gap between a pillar and the fence: it goes round the pillar to the nearest spot with room.
+	if rocks.size() and _in_rock(o, pad):
+		_squeeze_out(o, pad)
+	return o
+
+
+func _in_rock(o: Pt, pad: float) -> bool:
+	for r in rocks:
+		if rock_gap(o, r) < pad - .01:
+			return true
+	return false
+
+
+func _squeeze_out(o: Pt, pad: float) -> void:
+	var best: Pt = null
+	for r in rocks:
+		if rock_gap(o, r) >= pad - .01:
+			continue
+		var ring := hypot(r.hw, r.hh) + r.r + pad + 1
+		for k in 32:
+			var a := TAU * k / 32
+			var q := Pt.new(r.x + cos(a) * ring, r.y + sin(a) * ring)
+			_fence_in(q, pad)
+			if not _in_rock(q, pad) and (not best or hypot(q.x - o.x, q.y - o.y) < hypot(best.x - o.x, best.y - o.y)):
+				best = q
+	if best:
+		o.x = best.x
+		o.y = best.y
+
+
+func _fence_in(o: Pt, pad: float) -> void:
 	for i in 6:
 		for w in edges:
 			var d := pad - inset(o, w)
 			if d > 0:
 				o.x += w.nx * d
 				o.y += w.ny * d
+
+
+func _rocks_out(o: Pt, pad: float) -> void:
 	for r in rocks:
 		if rock_gap(o, r) >= pad:
 			continue
@@ -198,7 +255,6 @@ func keep(o: Pt, pad := 0.0) -> Pt:
 			o.x = r.x + (-1 if u < 0 else 1) * (r.hw + n)
 		else:
 			o.y = r.y + (-1 if v < 0 else 1) * (r.hh + n)
-	return o
 
 
 ## Distance from a point to a stretch of path.

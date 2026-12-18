@@ -44,24 +44,25 @@ const COMBO_STEP := 5
 ## Reaping: kills on one dash that give back a heart, by level.
 const REAP_KILLS := [0, 5, 4]
 
-## name, sprite, price, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning,
-## 4 landing stomp, 5 six hearts, 6 a homing shot off the first wall, 7 more gold.
+## name, sprite, price in coins, line, power. Powers: 0 refill, 1 heart, 2 bank shot, 3 lightning,
+## 4 landing stomp, 5 six hearts, 6 a homing shot off the first wall, 7 more coins.
+## Price 0 past the duck means capsule only (src/capsule.gd HEROES): a new way to play, not more power.
 const CAST := [
 	["오리", "duck", 0, "벽에 튕길수록 다음 타격이 강해져요", 2],
 	["곰돌이", "bear", 60, "적 20명마다 하트를 떨어뜨려요", 1],
-	["비행기", "plane", 130, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
-	["블록 골렘", "robot", 210, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
-	["공룡", "dino", 210, "적을 맞히고 착지하면 쿵! 곁의 적도 다쳐요", 4],
+	["비행기", "plane", 0, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
+	["블록 골렘", "robot", 0, "첫 타격이 번개처럼 주변 적에게 번져요", 3],
+	["공룡", "dino", 0, "적을 맞히고 착지하면 쿵! 곁의 적도 다쳐요", 4],
 	["코끼리", "elephant", 60, "하트 6칸으로 시작해요", 5],
-	["병정", "soldier", 130, "처음 벽에 튕길 때 유도탄을 쏴요", 6],
-	["덤프트럭", "truck", 100, "골드를 25% 더 실어 와요", 7]]
+	["병정", "soldier", 0, "처음 벽에 튕길 때 유도탄을 쏴요", 6],
+	["덤프트럭", "truck", 100, "코인을 25% 더 실어 와요", 7]]
 const STOMP_R := 74.0
 ## The golden teeth: how long it stays, how fast it runs, what it pays.
 const GOLD_STAY := 7.0
 const GOLD_SPEED := 92.0
 const GOLD_PRIZE := 12
 
-const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike"]
+const FOE_ART := ["", "sword", "archer", "heavy", "boss_mage", "lancer", "guard", "bomber", "alchemist", "crossbow", "priest", "powder", "twin", "spike", "tincan"]
 ## Toy names. Types keep their old numbers so saves, logs and rules do not move. See 몬스터_기획.md.
 ## The big jack-in-the-box of waves 8, 18 and 28 is drawn as the card king. Its rule is the same.
 const CARD_KING := "카드 킹"
@@ -76,16 +77,43 @@ const KINDS := {
 	10: ["오르골", "#deb6ff", 3.8],
 	11: ["풍선 복어", "#ffc77c", 3.3],
 	12: ["요요", "#ffdb82", 3.7],
-	13: ["팽이", "#c5ef8a", 3.9]}
+	13: ["팽이", "#c5ef8a", 3.9],
+	14: ["깡통", "#a9c4e8", 3.6]}
 ## One line shown under the name on the wave a kind first comes in.
 const KIND_TIPS := {
 	5: "줄을 긋고 나서 달려와요", 6: "앞은 막혀요. 등을 노려요", 7: "표시한 곳에 뛰어내려요. 적도 다쳐요",
 	8: "물웅덩이에 서 있으면 다쳐요", 9: "다섯 발을 연달아 쏴요", 10: "곁의 적을 지켜요. 먼저 깨요",
-	11: "터지면 곁의 적도 다쳐요", 12: "둘을 한 번에 맞혀야 해요", 13: "한 번 튕겨 멈춘 뒤에 맞아요"}
-const INTRO := {2: 6, 3: 11, 4: 5, 6: 10, 7: 13, 8: 12, 9: 8, 11: 7, 12: 9}
-const APPROACH := [0, 52, 5, 43, 24, 18, 36, 8, 6, 4, 5, 42, 0, 34]
-const STRAFE := [0, 9, 26, 11, 9, 14, 14, 17, 12, 30, 14, 15, 18, 14]
-const MELEE := [0, 78, 0, 86, 0, 0, 92, 0, 0, 0, 0, 78, 0, 78]
+	11: "터지면 곁의 적도 다쳐요", 12: "둘을 한 번에 맞혀야 해요", 13: "한 번 튕겨 멈춘 뒤에 맞아요",
+	14: "뚜껑이 갔다가 돌아와요"}
+const INTRO := {2: 6, 3: 11, 4: 5, 6: 10, 7: 13, 8: 12, 9: 8, 11: 7, 12: 9, 14: 14}
+const APPROACH := [0, 52, 5, 43, 24, 18, 36, 8, 6, 4, 5, 42, 0, 34, 16]
+const STRAFE := [0, 9, 26, 11, 9, 14, 14, 17, 12, 30, 14, 15, 18, 14, 22]
+const MELEE := [0, 78, 0, 86, 0, 0, 92, 0, 0, 0, 0, 78, 0, 78, 0]
+
+## Boss moves. Each boss turns through its list; a rage adds the last one.
+const KING_PLANS := ["volley", "volley", "charge"]
+const BOX_PLANS := ["spread", "bomb", "spit", "ring"]
+const CARD_PLANS := ["spread", "fan", "row", "whirl"]
+const TRAIN_PLANS := ["rush", "loop"]
+## The king's charge, and the ring the wall sends back from wave 25.
+const KING_RUSH := 560.0
+const KING_RING_FROM := 25
+## The big train's track: legs of a run, how long the track stays, and how near counts as standing on it.
+const LOOP_LEGS := 3
+const TRACK_LIFE := 3.2
+const TRACK_W := 15.0
+## Traps on the floor: each counts down in the open, then goes off once.
+const SPIT_R := 34.0
+const RING_R := 30.0
+const ROW_R := 21.0
+const HOP_R := 66.0
+## The tin can's lid flies this far, then comes home a little faster.
+const LID_SPEED := 285.0
+const LID_REACH := 250.0
+## The second big one on mini boss waves from wave 13: frog, frog, card king, train, then round again.
+const PARTNERS := [7, 7, 9, 5]
+## From this wave crowns come in five kinds.
+const ELITE_MORE := 16
 
 
 class Pt:
@@ -105,6 +133,33 @@ class Aim extends Pt:
 
 class Timed extends Pt:
 	var t := 0.0
+	## What a ring on the ground says when it costs the last heart. Empty is the drum monkey's.
+	var why := ""
+
+
+## A boss mark on the floor. pop and spit are circles of radius r; lane runs to bx, by and r is its half width.
+## It goes off once when t reaches 0. spit leaves a teeth behind, and friends also hurts enemies.
+class Trap extends Pt:
+	var kind := "pop"
+	var t := 1.0
+	var span := 1.0
+	var r := 30.0
+	var bx := 0.0
+	var by := 0.0
+	var why := ""
+	var col := "#ff8a3c"
+	var friends := false
+
+
+## Track laid by the big train, or the embers of a fire elite. It hurts to stand within w of it once armed.
+class Track extends Pt:
+	var bx := 0.0
+	var by := 0.0
+	var t := 3.2
+	var w := 15.0
+	var arm := 0.0
+	var why := ""
+	var ember := false
 
 
 ## The drum monkey's shockwave reaches this far, at this speed, and hurts within this band of its edge.
@@ -170,6 +225,13 @@ class Foe extends Pt:
 	var burnt := -9.0
 	## When an elite arrived, for the crown that pops up over it.
 	var born := -9.0
+	## Bosses: how many moves so far, the move it is winding up, legs left on a track run, the heading of the last leg,
+	## and the stretch of track it is laying now.
+	var turns := 0
+	var plan := ""
+	var legs := 0
+	var heading := 0.0
+	var lay: Track
 
 	func copy() -> Foe:
 		var o := Foe.new(x, y)
@@ -186,6 +248,9 @@ class Shot extends Pt:
 	var target: Foe
 	var magic := false
 	var dead := false
+	## The tin can's lid: how far it still flies out, then it turns for home.
+	var back := 0.0
+	var home := false
 
 
 class Fx extends Pt:
@@ -240,6 +305,9 @@ class Portal extends Pt:
 	var type := 1
 	var mini := false
 	var t := 0.0
+	## Spat out or split off: never crowned by chance. A crown of this rank when 0 or more.
+	var plain := false
+	var crown := -1
 
 
 ## A round pillar, or a square one when hw and hh are set. Doors use it too.
@@ -388,6 +456,7 @@ class Hit:
 
 
 var pen: Pen
+var online := preload("res://src/online.gd").new()
 ## Tests point these at their own files.
 var save_path := "user://save.json"
 var board_path := "user://board.json"
@@ -395,7 +464,26 @@ var board_path := "user://board.json"
 # Settings and what the player owns
 var sound := true
 var music := true
+## Coins. The save keeps the old name "bank", so old saves read the same.
 var bank := 0
+## Diamonds, saved as "dia". Old saves have none.
+var dia := 0
+## How this player came in: "" before the first title tap, "guest" for this device's own save.
+## Saves from before the title screen count as guest. Runs started, for the profile.
+var account := ""
+var plays := 0
+## The title screen shows once per app start. Tests start on the lobby.
+var show_title := true
+## Capsule draws in a row with no hero, all draws ever, the last day attendance paid,
+## the highest boss wave whose first clear paid diamonds, and diamonds this run.
+var pity := 0
+var draws := 0
+var attend_day := 0
+var boss_paid := 0
+var run_dia := 0
+const ATTEND_DIA := 5
+const MISSION_DIA := 5
+const BOSS_DIA := 10
 var owned: Array = [0]
 var hero := 0
 var best := 0
@@ -439,11 +527,12 @@ const HERO_PRIZE := 30
 const ELITE_FROM := 8
 const FAST_ELITE := 1.5
 const CROWN_POP := 1.1
-const CROWN_INK := ["#ffd15c", "#4fc3ff", "#b07cff"]
+const CROWN_INK := ["#ffd15c", "#4fc3ff", "#b07cff", "#6fdc6a", "#ff8a3c"]
 ## Elite tips stop once this many elites have fallen across all runs.
 const ELITE_TIPS_UNTIL := 30
 ## What each elite does, told the first time it shows up in a run.
-const ELITE_TIPS := [["금관 엘리트", "체력 두 배, 골드 더"], ["파란 왕관", "빨리 걸어요"], ["보라 왕관", "껍질이 첫 타격을 막아요"]]
+const ELITE_TIPS := [["금관 엘리트", "체력 두 배, 코인 더"], ["파란 왕관", "빨리 걸어요"], ["보라 왕관", "껍질이 첫 타격을 막아요"],
+	["초록 왕관", "쓰러지면 둘로 나뉘어요"], ["주황 왕관", "쓰러진 자리에 불씨가 남아요"]]
 ## Two or more elites on one dash pay this much gold each.
 const CROWN_SWEEP := 6
 const ELITE_EVERY := 8
@@ -515,6 +604,8 @@ var foes: Array[Foe] = []
 var shots: Array[Shot] = []
 var portals: Array[Portal] = []
 var pools: Array[Pool] = []
+var traps: Array[Trap] = []
+var tracks: Array[Track] = []
 ## Rings that spread from the drum monkey's slam. r is the radius now.
 var quakes: Array[Timed] = []
 var items: Array[Item] = []
@@ -585,7 +676,7 @@ const MERCH_LEVEL := -5
 const MERCH_HEART_COST := 60
 const MERCH_LEVEL_COST := 80
 ## What the merchant says, one per visit in turn.
-const MERCH_LINES := ["좋은 물건 있어요!", "보스를 이겼다고요? 대단해요!", "골드는 챙겼죠?", "오늘은 특별히 반짝여요", "또 만났네요!"]
+const MERCH_LINES := ["좋은 물건 있어요!", "보스를 이겼다고요? 대단해요!", "코인은 챙겼죠?", "오늘은 특별히 반짝여요", "또 만났네요!"]
 var land: Dictionary = {}
 var msg: Dictionary = {}
 var flash := 0.0
@@ -661,6 +752,10 @@ func hero_size() -> float:
 	return 77.0 + levels[2] * 11
 
 
+## How far past the dash line XP shards are picked up. 11 was too tight to feel fair.
+const GEM_REACH := 22.0
+
+
 func width() -> float:
 	return 13.0 + levels[2] * 4
 
@@ -696,11 +791,17 @@ func pool_now() -> Array:
 func foe_life(type: int) -> int:
 	@warning_ignore("integer_division")
 	var grow := maxi(0, room - 3) / 6 + maxi(0, (room - 10) / 4) + maxi(0, (room - 20) / 3)
-	if type >= 10:
+	if type >= 10 and type < 14:
 		# Music boxes, puffers, yo-yos and tops stay soft, but not forever.
 		@warning_ignore("integer_division")
 		return 1 + maxi(0, (room - 10) / 6)
 	return [0, 1, 1, 2, 0, 2, 1, 2, 1, 1][mini(type, 9)] + grow
+
+
+## The second big one on a mini boss wave, or 0.
+static func partner(n: int) -> int:
+	@warning_ignore("integer_division")
+	return PARTNERS[(n - 13) / 5 % PARTNERS.size()] if n >= 13 and n % 5 == 3 else 0
 
 
 func boss_life() -> int:
@@ -824,6 +925,14 @@ func load_save() -> void:
 	if not v is Dictionary:
 		return
 	bank = whole(v.get("bank"))
+	dia = whole(v.get("dia"))
+	account = "google" if v.get("login") == "google" else "guest"
+	plays = whole(v.get("plays"))
+	attend_day = whole(v.get("attend"))
+	boss_paid = whole(v.get("boss_dia"))
+	if v.get("capsule") is Dictionary:
+		pity = mini(whole(v.capsule.get("pity")), 9)
+		draws = whole(v.capsule.get("draws"))
 	best = whole(v.get("best"))
 	high = whole(v.get("high"))
 	if v.get("owned") is Array:
@@ -906,6 +1015,18 @@ func save() -> void:
 	var data := {"bank": bank, "owned": owned, "hero": hero, "best": best, "high": high, "sound": sound, "music": music}
 	if gear_aug >= 0:
 		data.aug = gear_aug
+	data.dia = dia
+	# A Google sign-in marks the save; signing out on the web turns it back to a guest.
+	if online.signed_in:
+		account = "google"
+	elif account == "google" and online.ready:
+		account = "guest"
+	if account:
+		data.login = account
+	data.plays = plays
+	data.capsule = {"pity": pity, "draws": draws}
+	data.attend = attend_day
+	data.boss_dia = boss_paid
 	data.stats = {"kills": life_kills, "bosses": life_bosses, "dodges": life_dodges, "elites": life_elites, "sweeps": life_sweeps, "buys": life_buys, "chests": life_chests, "pairs": best_pairs, "combo": best_combo, "dailies": daily_wins}
 	data.feats = feats_paid
 	data.trails = trails_owned
@@ -916,3 +1037,4 @@ func save() -> void:
 	if daily_day > 0:
 		data.daily = {"day": daily_day, "best": daily_best, "paid": daily_paid, "streak": daily_streak, "won": daily_last_win}
 	write_json(save_path, data)
+	online.save_cloud(data)

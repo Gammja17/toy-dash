@@ -41,9 +41,9 @@ func _step_shots(dt: float, moving: bool) -> void:
 	src = "other"
 
 
-func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
+func enemy(type: int, x: float, y: float, t: float, mini := false, plain := false) -> void:
 	var had := foes.size()
-	super(type, x, y, t, mini)
+	super(type, x, y, t, mini, plain)
 	for e: Foe in foes.slice(had):
 		life_in += e.h
 

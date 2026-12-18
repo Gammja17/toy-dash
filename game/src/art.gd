@@ -4,7 +4,6 @@ extends "res://src/toys.gd"
 const FRAMES := 6
 const CELL := 256.0
 const MAPS := ["forest", "desert", "sky", "sea", "autumn", "night"]
-const SOLID := "#63b4f4"
 const STILL := ["home", "ready", "shop", "board", "pause", "lost"]
 const ELEMENT := ["#93e6c6", "#ff9167", "#e7a9e6", "#9bcdf4", "#ffa978", "#a2e6b6", "#88ebdd", "#ffd571", "#d8afff", "#ffc15e", "#c0b2ff", "#8ad5ff", "#ff9a83", "#ffe884", "#ffe2af"]
 
@@ -60,8 +59,17 @@ const SHIELDS := {
 
 var sprites := {}
 var arenas: Array[Texture2D] = []
-var pillar_art: Texture2D
-var pond_art: Texture2D
+## Map props from ToyStudio, shot by 시안/맵3D/map_props.py and packed by tools/pack_props.cjs.
+## [cell width, cell height, floor x, floor y, cells across] in game pixels. What a dash bounces off or enters is shot
+## deeper by 1 / sin 35 degrees, so its foot on screen is exactly the round or square hit area; only height rises above it.
+const PROPS := {"pond": [168, 176, 84, 94, 4], "door_a": [53, 78, 26.5, 51.5, 8], "door_b": [53, 78, 26.5, 51.5, 8],
+	"heart": [29, 33, 14.5, 31.5, 8], "magnet": [27, 36, 13.5, 33.5, 8], "spawn": [44, 50, 22, 37.5, 8],
+	"wall": [28, 58, 14, 43.5, 8], "pillar": [63, 96, 31.5, 63, 1]}
+## Loops are shot at 16 frames a second and keep every other frame, so they play at 8.
+var prop_sheets := {}
+## Both doors open their lids when a dash goes through.
+var door_seen := 0
+var door_time := -9.0
 var outline_look: ShaderMaterial
 var stamps := {}
 
@@ -89,8 +97,6 @@ func load_art() -> void:
 			sprites[id] = picture_at("res://art/units/" + id)
 	for id in MAPS:
 		arenas.append(picture_at("res://art/arenas/" + id))
-	pillar_art = picture_at("res://art/toys/pillar")
-	pond_art = picture_at("res://art/toys/pond")
 	outline_look = ShaderMaterial.new()
 	outline_look.shader = load("res://shaders/outline.gdshader")
 	add_look = CanvasItemMaterial.new()
@@ -127,7 +133,7 @@ func unit(id: String, x: float, y: float, size: float, flip := false) -> void:
 
 
 func foe_sprite(e: Foe) -> String:
-	return "boss_guard" if e.guard else "king_card" if e.mini and e.type == 9 else FOE_ART[e.type]
+	return "boss_guard" if e.guard else "king_card" if e.mini and e.type == 9 else "lancer_big" if e.mini and e.type == 5 else FOE_ART[e.type]
 
 
 ## How far an enemy is into its wind-up. 0 is idle, 1 is the moment of release.
@@ -220,8 +226,11 @@ func block(x: float, y: float, w: float, top: String, face: String) -> void:
 	pen.rect(x - w / 2, y - w / 2, w, w, top)
 
 
-func solid_box(x: float, y: float, w: float, h: float) -> void:
-	pen.box(x, y, w, h, 1, null, SOLID, 4)
+## A soft shadow on the ground under a thing, w wide at its widest. h is how high the thing floats: higher is smaller and fainter.
+func ground_shadow(x: float, y: float, w: float, h := 0.0) -> void:
+	var k := clampf(1.0 - h / 110.0, .45, 1.0)
+	pen.oval(x, y, w * k, w * .36 * k, Color(.12, .08, .2, .16 * k))
+	pen.oval(x, y, w * .68 * k, w * .25 * k, Color(.12, .08, .2, .2 * k))
 
 
 func footing(x: float, y: float, r: float, big := false) -> void:
@@ -339,11 +348,22 @@ func panel_box(x: float, y: float, w: float, h: float, r: float, fill: Variant =
 	kit_panel("card", x, y, w, h + 6, maxf(r * 1.3, 14), tone)
 
 
-## Where each icon sits in the rendered toy icon sheet, 8 across.
-## New augments borrow the closest picture until their own is modelled: 15 star, 16 burst, 17 clone, 18 coin, 19 weak spot, 20 perfect hit, 21 heart.
+## Where each icon sits in the rendered toy icon sheet, 8 across and 8 down.
+## 0-31 are modelled in 시안/맵3D/icons.py, 32 on are GPT's models rendered by gpt_icons.py with the same toon passes.
+## Augments 15-21 use GPT's own upgrade icons (aug_*).
 const ICON_CELLS := {0: 0, 1: 1, 2: 2, 3: 3, 5: 4, 7: 5, 8: 6, 9: 7, 10: 8, 11: 9, 12: 10, 13: 11, 14: 12,
-	15: 3, 16: 1, 17: 6, 18: 15, 19: 10, 20: 11, 21: 20,
-	"dash": 13, "skip": 14, "gold": 15, "sound": 16, "music": 17, "cup": 18, "chest": 19, "heart": 20, "score": 21}
+	15: 32, 16: 33, 17: 34, 18: 35, 19: 36, 20: 37, 21: 38,
+	"dash": 13, "skip": 14, "gold": 61, "sound": 16, "music": 17, "cup": 18, "chest": 19, "heart": 20, "score": 21,
+	# Button icons (see icon_button in screens.gd). "bag" is GPT's shop bag.
+	"back": 22, "close": 23, "gear": 24, "home": 25, "play": 26, "retry": 27, "rank": 28, "profile": 29,
+	"calendar": 30, "pause": 31, "bag": 39,
+	# Shop, currency and capsule icons, named as cap_icon names them.
+	"aug_chain": 32, "aug_firework": 33, "aug_split": 34, "aug_greed": 35, "aug_shieldbreak": 36, "aug_combo": 37,
+	"aug_harvest": 38, "shop": 39, "mission": 40, "capsule_btn": 41, "odds": 42, "pity": 43,
+	"attend": 44, "gift": 45, "lock": 46, "soon": 47, "ticket": 48, "coin_pack_s": 49,
+	"coin_pack_m": 50, "coin_pack_l": 51, "dia_pack_s": 52, "dia_pack_m": 53, "dia_pack_l": 54, "shard_2": 55,
+	"shard_3": 56, "shard_4": 57, "rank_2": 58, "rank_3": 59, "rank_4": 60, "coin": 61,
+	"diamond": 62}
 var icon_sheet: Texture2D
 
 
@@ -392,7 +412,7 @@ func shield_art(e: Foe, front: bool) -> void:
 		if (sin(e.angle) >= 0) == front:
 			var side := posmod(roundi(e.angle / TAU * SHIELD_TURNS), SHIELD_TURNS)
 			var reach := 47.0 if e.guard else CRAB_REACH
-			mob("king_shield" if e.guard else "crab_shield", side, e.x + reach * cos(e.angle), e.y + reach * sin(e.angle) * (1.0 if front else .72) + (16.0 if e.guard else CRAB_LIFT), e.r)
+			mob("king_giant_shield" if e.guard else "crab_shield", side, e.x + reach * cos(e.angle), e.y + reach * sin(e.angle) * (1.0 if front else .72) + (16.0 if e.guard else CRAB_LIFT), e.r)
 		return
 	var kit: Dictionary = SHIELDS[e.type]
 	var r: float = kit.r
@@ -458,6 +478,9 @@ const VFX := preload("res://art/vfx/toy/list.gd").LIST
 const VFX_FPS := 24.0
 var vfx_sheets := {}
 var add_look: CanvasItemMaterial
+## Pre-lit effects that are really objects (the XP shard) get a line like the toys. One material per effect.
+const EDGED := ["gem"]
+var edge_looks := {}
 
 
 func vfx_sheet(id: String) -> Array:
@@ -486,10 +509,84 @@ func vfx(id: String, x: float, y: float, t: float, a := 0.0, k := 1.0) -> bool:
 		pen.rotate(a)
 	pen.shader(add_look.get_rid())
 	pen.part(pair[1], from, -w * o.ox, -w * o.oy, w, w)
-	pen.shader(RID())
+	pen.shader(_edge_look(id, o.game, cell) if EDGED.has(id) else RID())
 	pen.part(pair[0], from, -w * o.ox, -w * o.oy, w, w)
+	pen.shader(RID())
 	pen.restore()
 	return true
+
+
+func _edge_look(id: String, game: float, cell: float) -> RID:
+	if not edge_looks.has(id):
+		var look := ShaderMaterial.new()
+		look.shader = load("res://shaders/edge.gdshader")
+		look.set_shader_parameter("line", hero_line() * cell / game)
+		look.set_shader_parameter("dark", looks.toy.dark)
+		edge_looks[id] = look
+	return (edge_looks[id] as ShaderMaterial).get_rid()
+
+
+# Boss and elite extras from art/vfx/extra (tools/pack_extras.cjs): lit sheets with two texels to a game pixel, drawn
+# as they are. Objects get the toy line; floor marks and clouds do not.
+
+const EXTRA := preload("res://art/vfx/extra/list.gd").LIST
+const EXTRA_EDGED := ["tin_lid", "card_stand", "ember"]
+var extra_sheets := {}
+
+
+func extra_sheet(id: String) -> Texture2D:
+	if not extra_sheets.has(id):
+		extra_sheets[id] = load("res://art/vfx/extra/%s.webp" % id)
+	return extra_sheets[id]
+
+
+## Cell f (from 0) of extra id with its origin at x, y. a turns it, k scales it.
+func extra(id: String, f: int, x: float, y: float, a := 0.0, k := 1.0) -> void:
+	var o: Dictionary = EXTRA[id]
+	var w: float = o.w
+	var pad: float = o.pad
+	pen.save()
+	pen.translate(x, y)
+	pen.rotate(a)
+	pen.scale(k / 2, k / 2)
+	pen.shader(_edge_look("extra_" + id, w / 2, w) if EXTRA_EDGED.has(id) else RID())
+	pen.part(extra_sheet(id), Rect2(clampi(f, 0, o.frames - 1) * (w + 2 * pad) + pad, pad, w, o.h), -o.ox, -o.oy, w, o.h)
+	pen.shader(RID())
+	pen.restore()
+
+
+## The cell t seconds into the stretch of cells first to last (from 0) at the sheet's speed: round and round, or
+## held on the last one.
+func extra_cell(id: String, t: float, first: int, last: int, loop: bool) -> int:
+	var f := floori(t * EXTRA[id].fps)
+	return first + (posmod(f, last - first + 1) if loop else clampi(f, 0, last - first))
+
+
+## Track the big train lays from x, y to bx, by, in cell f of its sheets. Seen from above, the sheet's top runs along
+## the track. A closed end piece 16 long sits past each end, so the pieces reach 15 past both ends like the hurt does;
+## 48 long pieces fill the middle and the last one is cut to fit.
+func track_art(x: float, y: float, bx: float, by: float, f: int) -> void:
+	var d := hypot(bx - x, by - y) * 2
+	var tex := extra_sheet("track")
+	var ends := extra_sheet("track_end")
+	var o: Dictionary = EXTRA.track
+	var pad: float = o.pad
+	var left: float = f * (o.w + 2 * pad) + pad
+	pen.save()
+	pen.translate(x, y)
+	pen.rotate(atan2(bx - x, y - by))
+	# From here on one unit is one sheet texel and up is along the track.
+	pen.scale(.5, .5)
+	var s := 2.0
+	while s < d - 2:
+		var piece := minf(o.h, d - 2 - s)
+		pen.part(tex, Rect2(left, pad + o.h - piece, o.w, piece), -o.w / 2, -s - piece, o.w, piece)
+		s += piece
+	var e: Dictionary = EXTRA.track_end
+	pen.part(ends, Rect2(left, pad, e.w, e.h), -e.w / 2, -d + 2 - e.h, e.w, e.h)
+	pen.scale(1, -1)
+	pen.part(ends, Rect2(left, pad, e.w, e.h), -e.w / 2, 2 - e.h, e.w, e.h)
+	pen.restore()
 
 
 func draw_map(index: int) -> void:
@@ -554,11 +651,18 @@ func _ground_marks(f: int) -> Array:
 	return list
 
 
-func floor_dress(f: int) -> void:
-	var tint: Array = DRESS[f]
+## Which board squares and ground marks lie inside the fence. The fence only moves while the arena bends,
+## so the answer is kept per floor and worked out again only then.
+var dress_fit := {}
+
+
+func _dress_fit(f: int) -> Array:
+	var key := "%d %d" % [f, field]
+	if morph.is_empty() and dress_fit.has(key):
+		return dress_fit[key]
 	var shape := _floor_shape()
 	var inside := func(x: float, y: float) -> bool: return shape.size() < 3 or Geometry2D.is_point_in_polygon(Vector2(x, y), shape)
-	# Board squares, like the printed board the arena stands on.
+	var squares := PackedVector2Array()
 	for col in 8:
 		for row in 14:
 			if (col + row) % 2:
@@ -566,11 +670,25 @@ func floor_dress(f: int) -> void:
 			var x := 34 + col * SQUARE_W
 			var y := 128 + row * SQUARE_H
 			if inside.call(x + 2, y + 2) and inside.call(x + SQUARE_W - 2, y + 2) and inside.call(x + 2, y + SQUARE_H - 2) and inside.call(x + SQUARE_W - 2, y + SQUARE_H - 2):
-				pen.box(x, y, SQUARE_W, SQUARE_H, 0, tint[0])
-	# A few ground marks, never in a ring and never in the middle.
+				squares.append(Vector2(x, y))
+	var marks := []
 	for o in _ground_marks(f):
-		if not inside.call(o[0], o[1]):
-			continue
+		if inside.call(o[0], o[1]):
+			marks.append(o)
+	var out := [squares, marks]
+	if morph.is_empty():
+		dress_fit[key] = out
+	return out
+
+
+func floor_dress(f: int) -> void:
+	var tint: Array = DRESS[f]
+	var fit := _dress_fit(f)
+	# Board squares, like the printed board the arena stands on.
+	for q: Vector2 in fit[0]:
+		pen.box(q.x, q.y, SQUARE_W, SQUARE_H, 0, tint[0])
+	# A few ground marks, never in a ring and never in the middle.
+	for o in fit[1]:
 		var x: float = o[0]
 		var y: float = o[1]
 		var h: float = o[2]
@@ -603,59 +721,52 @@ func floor_dress(f: int) -> void:
 		pen.oval(cx + 60, cy + 14, 76, 32, tint[3])
 
 
-## Pillars, the pond and doors are objects, never part of a backdrop.
+func prop_sheet(id: String) -> Texture2D:
+	if not prop_sheets.has(id):
+		prop_sheets[id] = load("res://art/props/%s.webp" % id)
+	return prop_sheets[id]
+
+
+## One cell of a prop sheet with its floor point at x, y.
+func prop(id: String, cell: int, x: float, y: float, size := 1.0) -> void:
+	var c: Array = PROPS[id]
+	var across: int = c[4]
+	var w: float = c[0]
+	var h: float = c[1]
+	toon("props/" + id)
+	@warning_ignore("integer_division")
+	pen.part(prop_sheet(id), Rect2(cell % across * w * 2, cell / across * h * 2, w * 2, h * 2), x - c[2] * size, y - c[3] * size, w * size, h * size)
+	pen.shader(RID())
+
+
+## Pillars, the pond and doors are objects, never part of a backdrop. While the arena bends they grow and shrink.
 func board_things() -> void:
 	for r in rocks:
 		if r.barrier:
 			continue
 		if r.hw:
-			pen.box(r.x - r.hw + 7, r.y + r.hh * .1, r.hw * 2 + 3, r.hh * .9 + 3, 8, "#331f576b")
-			toon("toys/pillar")
-			pen.picture(pillar_art, r.x - r.hw, r.y - r.hh, r.hw * 2, r.hh * 2)
-			pen.shader(RID())
+			# Only its shadow lies on the floor here. The tower stands among the toys: see pillar_art.
+			pen.box(r.x - r.hw + 6, r.y - r.hh + 6, r.hw * 2, r.hh * 2, 8, "#331f5755")
 		else:
-			pen.save()
-			pen.translate(r.x, r.y)
-			pen.scale(r.r / 82, r.r / 82)
-			_pond()
-			pen.restore()
-	for g in gates:
-		pen.save()
-		pen.translate(g.x, g.y)
-		pen.scale(g.r / 25, g.r / 25)
-		pen.ring(0, 0, 29, "#493c32")
-		pen.ring(0, 0, 25, "#e4b75b", 5)
-		pen.ring(0, 0, 21, "#31535c")
-		for i in 4:
-			star(14 * cos(time + i * PI / 2), 14 * sin(time + i * PI / 2), 5, time, CREAM)
-		pen.restore()
+			pen.oval(r.x + 5, r.y + 5, r.r, r.r, "#331f5744")
+			prop("pond", int(time * 8) % 8, r.x, r.y, r.r / 82)
+	var through := 0
+	if dash:
+		for s in dash.history:
+			if s.exit:
+				through += 1
+	if through > door_seen:
+		door_time = time
+	door_seen = through
+	var open := time - door_time
+	for i in gates.size():
+		var g := gates[i]
+		prop("door_a" if i == 0 else "door_b", 8 + int(open * 16) if open < .5 else int(time * 8) % 8, g.x, g.y, g.r / 25)
 
 
-func _pond() -> void:
-	pen.oval(7, 6, 82, 82, "#331f576b")
-	toon("toys/pond")
-	pen.picture(pond_art, -110, -110, 220, 220)
-	pen.shader(RID())
-	for o in [[-26, -6, 17], [18, 20, 13], [10, -27, 10]]:
-		var shift := 3 * sin(time * 1.4 + o[0])
-		var from := Vector2(o[0] - o[2] + shift, o[1])
-		var to := Vector2(o[0] + o[2] + shift, o[1])
-		var mid := Vector2(o[0] + shift, o[1] - 6)
-		var wave := PackedVector2Array()
-		for i in 9:
-			var t := i / 8.0
-			wave.append(from.lerp(mid, t).lerp(mid.lerp(to, t), t))
-		pen.stroke(wave, "#ffffff99", 4)
-	for o in [[-34, 26, 1.0], [35, -12, .8]]:
-		pen.save()
-		pen.translate(o[0], o[1])
-		pen.scale(o[2], o[2])
-		var pad := PackedVector2Array([Vector2.ZERO])
-		for i in 25:
-			pad.append(Vector2.from_angle(lerpf(.35, TAU - .35, i / 24.0)) * 15)
-		pen.stroke(pad, "#2b2138", 4, true)
-		pen.convex(pad, "#7ed38d")
-		pen.restore()
+## A lighthouse pillar, drawn in depth order with the toys so the ones behind it stay behind it.
+func pillar_art(r: Rock) -> void:
+	prop("pillar", 0, r.x, r.y, r.hw / 29.5)
 
 
 func draw_barrier() -> void:
@@ -663,23 +774,17 @@ func draw_barrier() -> void:
 	var up := barrier.up
 	var owner := barrier.owner
 	var parts := barrier.parts
-	var h := roundf(22 * clampf(minf(3 - t, t) * 6, 0, 1))
-	if not up:
+	# Cells: 0-7 the blinking outline while it is coming, 8-13 rising, 14 standing, 15-21 sinking.
+	# It is solid from the moment it is up, so it rises and sinks at double speed.
+	var cell := int((1 - t) * 16) % 8
+	if up:
+		cell = 15 + mini(6, int((7 / 32.0 - t) * 32)) if t < 7 / 32.0 else mini(14, 8 + int((3 - t) * 32))
+	else:
 		pen.dash = 4
 		pen.gap = 6
 		pen.line(owner.x, owner.y, parts[1].x, parts[1].y, "#dcc0ffa6", 2)
 		pen.dash = 0
 	for o in parts:
-		pen.box(o.x - 19, o.y - 19, 38, 38, 3, "#20153199")
-		if not up:
-			pen.box(o.x - 19, o.y - 19, 38, 38, 3, null, "#dbacff", 2)
-			pen.box(o.x - 19 * t, o.y - 19 * t, 38 * t, 38 * t, 3, null, "#efd4ff", 2)
-			tile(o.x - 12, o.y - 5, 24, 9, 4, "#8667a8", "#594974")
-			continue
-		tile(o.x - 19, o.y - 9, 38, 21, 6, "#685880", "#372e52")
-		tile(o.x - 16, o.y - h, 32, h + 7, 5, "#967ea5", "#4d405e")
-		tile(o.x - 19, o.y - h - 10, 38, 20, 4, "#d8c5b1", "#675082")
-		tile(o.x - 14, o.y - h - 7, 28, 14, 2, "#79649a", "#463258")
-		diamond(o.x, o.y - h, 5, "#edd7ff")
-	if up:
-		solid_box(parts[0].x - 20, parts[0].y - h - 11, parts[-1].x - parts[0].x + 40, h + 30)
+		if up:
+			pen.box(o.x - o.hw + 4, o.y - o.hh + 4, o.hw * 2, o.hh * 2, 4, "#20153166")
+		prop("wall", cell, o.x, o.y, o.hw / 12)

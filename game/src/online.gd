@@ -1,0 +1,446 @@
+extends RefCounted
+## Google sign-in, cloud save, play events and ratings, through web/online.js.
+## Only the web build with a filled online.json goes online. Desktop, headless runs and an empty
+## config never touch the network, and every call here is then a quiet no-op.
+## Play events only read the game. They never use the fight's random source or change a rule.
+
+const CONFIG := "res://online.json"
+const SCRIPT := "res://web/online.js"
+## This device's own choices: analytics consent, finished runs, whether the rating was offered,
+## and the account whose cloud save this device has merged before.
+const PREFS := "user://online.json"
+const PRIVACY := "privacy.html"
+const PRIVACY_FULL := "https://gammja17.github.io/toy-dash/privacy.html"
+const VERSION := "web-2026.12"
+## Uploads wait this long after the last save, so a burst of saves sends one write.
+const SAVE_WAIT := 4.0
+const RATE_AFTER := 3
+const TEXT_MAX := 100
+
+## Online pieces loaded and working.
+var ready := false
+var signed_in := false
+var user_name := ""
+## Play events may be sent. Saved on this device.
+var consent := true
+var runs := 0
+var asked := false
+var game: Node2D
+
+var _js: JavaScriptObject
+var _uid := ""
+var _linked := ""
+## The cloud copy for this session is merged, so uploads may start.
+var _synced := false
+var _cloud: Dictionary = {}
+var _upload := ""
+var _upload_at := -1.0
+var _clock := 0.0
+var _poll := 0.0
+var _lost_at := -1.0
+var _layer: CanvasLayer
+var _panel := ""
+var _stars := 0
+var _sent := false
+
+
+func setup(owner: Node2D) -> void:
+	game = owner
+	var prefs: Variant = _read(PREFS)
+	if prefs is Dictionary:
+		consent = not is_same(prefs.get("consent"), false)
+		runs = int(prefs.get("runs", 0)) if prefs.get("runs") is float else 0
+		asked = is_same(prefs.get("asked"), true)
+		_linked = prefs.get("linked") if prefs.get("linked") is String else ""
+	if not OS.has_feature("web"):
+		return
+	var config: Variant = _read(CONFIG)
+	if not config is Dictionary or not config.get("apiKey") is String or (config.apiKey as String).is_empty():
+		return
+	JavaScriptBridge.eval(FileAccess.get_file_as_string(SCRIPT), true)
+	_js = JavaScriptBridge.get_interface("toyOnline")
+	if _js:
+		_js.call("start", JSON.stringify(config), consent)
+
+
+## Called every frame by main.gd.
+func tick(dt: float) -> void:
+	if not _js:
+		return
+	_clock += dt
+	_poll -= dt
+	if _poll <= 0:
+		_poll = .3
+		_read_events()
+	if _upload and _clock >= _upload_at:
+		_js.call("save", _upload)
+		_upload = ""
+	if _cloud.size() and game.mode == "home":
+		_apply_cloud()
+	# The rating is offered once, a moment into the result screen of the third finished run.
+	if game.mode == "lost":
+		if _lost_at < 0:
+			_lost_at = _clock
+		if ready and not asked and runs >= RATE_AFTER and not game.name_box and _clock - _lost_at > 1.4:
+			asked = true
+			_store()
+			open("rate")
+	else:
+		_lost_at = -1.0
+
+
+func _read_events() -> void:
+	var text: Variant = _js.call("poll")
+	if not text is String:
+		return
+	var json := JSON.new()
+	if json.parse(text) != OK or not json.data is Dictionary:
+		return
+	var s: Dictionary = json.data
+	var was_ready := ready
+	var was_in := signed_in
+	ready = is_same(s.get("ready"), true)
+	var user: Variant = s.get("user")
+	signed_in = user is Dictionary
+	user_name = (user.get("name", "") as String) if signed_in else ""
+	var uid: String = (user.get("uid", "") as String) if signed_in else ""
+	if uid != _uid:
+		_uid = uid
+		_synced = false
+		_cloud = {}
+		if uid:
+			_js.call("load")
+	for e in s.get("events", []):
+		if e is Dictionary and e.get("kind") == "cloud" and e.get("uid") == _uid:
+			_cloud = e
+			# A new account waits for the home screen; with nothing in the cloud, the local save goes up now.
+			if not e.get("save"):
+				_cloud = {}
+				_synced = true
+				_link()
+				game.save()
+		elif e is Dictionary and e.get("kind") == "feedback":
+			_sent = true
+			if _panel == "rate":
+				open("rate")
+	if _layer and is_instance_valid(_layer) and (was_ready != ready or was_in != signed_in):
+		open(_panel)
+
+
+## The cloud copy merged into this device's save, then the result goes back up.
+func _apply_cloud() -> void:
+	var json := JSON.new()
+	var cloud: Variant = json.data if json.parse(_cloud.get("save", "")) == OK else null
+	var cloud_at: float = _cloud.get("at", 0.0) / 1000.0
+	_cloud = {}
+	_synced = true
+	var first_link := _linked != _uid
+	_link()
+	if not cloud is Dictionary:
+		game.save()
+		return
+	var mine: Variant = _read(game.save_path)
+	var local_at := float(FileAccess.get_modified_time(game.save_path)) if mine is Dictionary else 0.0
+	var merged := merge(mine if mine is Dictionary else {}, cloud, cloud_at > local_at, first_link)
+	game.write_json(game.save_path, merged)
+	game.load_save()
+	game.save()
+
+
+func _link() -> void:
+	if _linked != _uid:
+		_linked = _uid
+		_store()
+
+
+## Two saves become one. The newer one decides settings, the chosen hero, today's missions and money;
+## progress that only grows (records, owned things, lifetime counts) takes the best of both.
+## The first time an account meets this device, money takes the larger side too, so nothing is lost.
+static func merge(mine: Dictionary, theirs: Dictionary, theirs_newer: bool, first_link: bool) -> Dictionary:
+	if mine.is_empty():
+		return theirs.duplicate(true)
+	if theirs.is_empty():
+		return mine.duplicate(true)
+	var out: Dictionary = (theirs if theirs_newer else mine).duplicate(true)
+	var other: Dictionary = mine if theirs_newer else theirs
+	var peaks := ["best", "high", "attend", "boss_dia"]
+	if first_link:
+		peaks.append_array(["bank", "dia"])
+	for k in peaks:
+		if other.get(k) is float or other.get(k) is int:
+			out[k] = maxf(float(out.get(k, 0)) if out.get(k) is float or out.get(k) is int else 0.0, float(other[k]))
+	for k in ["owned", "trails", "feats"]:
+		if other.get(k) is Array:
+			var list: Array = out.get(k) if out.get(k) is Array else []
+			for v in other[k]:
+				if not list.has(v):
+					list.append(v)
+			out[k] = list
+	if other.get("heroes") is Array:
+		var a: Array = out.get("heroes") if out.get("heroes") is Array else []
+		for i in other.heroes.size():
+			if i >= a.size():
+				a.append(other.heroes[i])
+			elif (other.heroes[i] is float or other.heroes[i] is int) and (a[i] is float or a[i] is int):
+				a[i] = maxf(a[i], other.heroes[i])
+		out.heroes = a
+	if other.get("stats") is Dictionary:
+		var st: Dictionary = out.get("stats") if out.get("stats") is Dictionary else {}
+		for k in other.stats:
+			var v: Variant = other.stats[k]
+			if v is float or v is int:
+				st[k] = maxf(float(st.get(k, 0)) if st.get(k) is float or st.get(k) is int else 0.0, float(v))
+		out.stats = st
+	if other.get("capsule") is Dictionary and out.get("capsule") is Dictionary:
+		var d: Variant = other.capsule.get("draws")
+		if d is float or d is int:
+			out.capsule.draws = maxf(float(out.capsule.get("draws", 0)), float(d))
+	return out
+
+
+# The API the game calls
+
+func sign_in_google() -> void:
+	if ready and not signed_in:
+		_js.call("signIn")
+
+
+func sign_out() -> void:
+	if ready and signed_in:
+		_js.call("signOut")
+
+
+## One play event for analytics. Does nothing offline, without consent or outside the web build.
+func log_event(name: String, params := {}) -> void:
+	if not _js:
+		return
+	if name == "run_end":
+		runs += 1
+		_store()
+	if not consent:
+		return
+	_js.call("log", name, JSON.stringify(params))
+
+
+## Called after every local save. The latest copy goes up a few seconds later while signed in.
+func save_cloud(data: Dictionary) -> void:
+	if not _js or not signed_in or not _synced:
+		return
+	_upload = JSON.stringify(data)
+	_upload_at = _clock + SAVE_WAIT
+
+
+## Asks for the cloud copy again. It is merged on the home screen.
+func load_cloud() -> void:
+	if _js and signed_in:
+		_js.call("load")
+
+
+func send_feedback(stars: int, text: String) -> void:
+	if not ready:
+		return
+	var hero: int = game.hero
+	_js.call("feedback", JSON.stringify({"stars": clampi(stars, 1, 5), "text": text.strip_edges().left(TEXT_MAX),
+		"version": VERSION, "hero": hero, "wave": game.best}))
+
+
+func set_consent(on: bool) -> void:
+	consent = on
+	_store()
+	if _js:
+		_js.call("setConsent", on)
+
+
+func _store() -> void:
+	var file := FileAccess.open(PREFS, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify({"consent": consent, "runs": runs, "asked": asked, "linked": _linked}))
+
+
+static func _read(path: String) -> Variant:
+	var json := JSON.new()
+	return json.data if FileAccess.file_exists(path) and json.parse(FileAccess.get_file_as_string(path)) == OK else null
+
+
+# Screens
+
+## The gear beside the sound switches. Opens the settings.
+func draw_switch(x: float, y := 15.0) -> void:
+	game.icon_button(x - 1, y, "gear", open.bind("settings"))
+
+
+## "settings" or "rate". Built from plain controls, like the name box, so the phone keyboard works.
+func open(kind: String) -> void:
+	var was := _panel
+	close()
+	if game.name_box:
+		return
+	_panel = kind
+	if kind == "rate" and was != "rate":
+		_stars = 0
+	_layer = CanvasLayer.new()
+	var shade := ColorRect.new()
+	shade.color = Color.html("#07131acc")
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_layer.add_child(shade)
+	var centre := CenterContainer.new()
+	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.add_child(centre)
+	var box := PanelContainer.new()
+	var face: StyleBoxFlat = game._panel("#163a32", "#ffffff38")
+	face.set_content_margin_all(22)
+	face.set_corner_radius_all(18)
+	box.add_theme_stylebox_override("panel", face)
+	box.custom_minimum_size = Vector2(340, 0)
+	centre.add_child(box)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	box.add_child(column)
+	if kind == "settings":
+		_settings(column)
+	else:
+		_rate(column)
+	game.name_box = _layer
+	game.add_child(_layer)
+
+
+func close() -> void:
+	if _layer:
+		if is_instance_valid(_layer):
+			_layer.queue_free()
+		if game.name_box == _layer:
+			game.name_box = null
+	_layer = null
+	_panel = ""
+
+
+func _settings(column: VBoxContainer) -> void:
+	column.add_child(_head("설정"))
+	if not ready:
+		column.add_child(_label("Google 로그인  준비 중", 17, game.ICE))
+	elif signed_in:
+		column.add_child(_label("%s 님" % user_name if user_name else "Google 로그인 중", 19, game.WHITE))
+		column.add_child(_label("기록이 클라우드에 저장돼요", 15, game.ICE))
+		column.add_child(_button("로그아웃", false, func() -> void: sign_out()))
+	else:
+		column.add_child(_label("게스트로 플레이 중", 17, game.ICE))
+		column.add_child(_button("Google로 로그인", true, func() -> void: sign_in_google()))
+	column.add_child(_button("플레이 기록 보내기  " + ("켜짐" if consent else "꺼짐"), false, func() -> void:
+		set_consent(not consent)
+		open("settings")))
+	if ready:
+		column.add_child(_button("평가하기", false, open.bind("rate")))
+	column.add_child(_button("개인정보처리방침", false, func() -> void:
+		OS.shell_open(PRIVACY if OS.has_feature("web") else PRIVACY_FULL)))
+
+
+func _rate(column: VBoxContainer) -> void:
+	if _sent:
+		column.add_child(_label("보내 주셔서 고마워요!", 22, game.CREAM))
+		column.add_child(_button("닫기", true, close))
+		return
+	column.add_child(_label("게임이 어땠나요?", 24, game.CREAM))
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	column.add_child(row)
+	var star: String = "★" if (game.pen.font as Font).has_char(0x2605) else "*"
+	var stars: Array[Button] = []
+	var send := _button("보내기", false, func() -> void: pass)
+	# Tapping a star only recolours, so a comment already typed stays.
+	var paint := func() -> void:
+		for k in stars.size():
+			for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+				stars[k].add_theme_color_override(state, Color.html(game.GOLD if k < _stars else "#5d7a70"))
+		_restyle(send, _stars > 0)
+	for i in 5:
+		var b := _button(star, false, func() -> void:
+			_stars = i + 1
+			paint.call())
+		b.custom_minimum_size = Vector2(54, 54)
+		b.add_theme_font_size_override("font_size", 30)
+		stars.append(b)
+		row.add_child(b)
+	var input := LineEdit.new()
+	input.placeholder_text = "한 줄 의견 (안 써도 돼요)"
+	input.max_length = TEXT_MAX
+	input.custom_minimum_size = Vector2(296, 54)
+	input.add_theme_font_override("font", game.pen.font)
+	input.add_theme_font_size_override("font_size", 18)
+	input.add_theme_color_override("font_color", Color.html(game.WHITE))
+	for state in ["normal", "focus"]:
+		input.add_theme_stylebox_override(state, game._panel("#12312b", game.ICE))
+	column.add_child(input)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 10)
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.add_child(buttons)
+	var later := _button("나중에", false, close)
+	later.custom_minimum_size = Vector2(140, 54)
+	buttons.add_child(later)
+	send.pressed.connect(func() -> void:
+		if _stars > 0:
+			send_feedback(_stars, input.text))
+	paint.call()
+	send.custom_minimum_size = Vector2(140, 54)
+	buttons.add_child(send)
+
+
+## The panel's title with a round close button on the right, balanced by an empty space on the left.
+func _head(text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var room := Control.new()
+	room.custom_minimum_size = Vector2(48, 48)
+	row.add_child(room)
+	var title := _label(text, 26, game.CREAM)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	var x := Button.new()
+	x.custom_minimum_size = Vector2(48, 48)
+	var art := AtlasTexture.new()
+	art.atlas = load("res://art/ui/icons.webp")
+	var cell: int = game.ICON_CELLS["close"]
+	@warning_ignore("integer_division")
+	art.region = Rect2(cell % 8 * 192, cell / 8 * 192, 192, 192)
+	x.icon = art
+	x.expand_icon = true
+	x.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	x.add_theme_constant_override("icon_max_width", 30)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var face: StyleBoxFlat = game._panel("#41675b" if state == "pressed" else "#0d1f23b3", "#ffffff40")
+		face.set_corner_radius_all(24)
+		face.set_border_width_all(1)
+		face.set_content_margin_all(9)
+		x.add_theme_stylebox_override(state, face)
+	x.pressed.connect(close)
+	row.add_child(x)
+	return row
+
+
+func _label(text: String, size: int, color: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", game.pen.font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", Color.html(color))
+	return l
+
+
+func _button(text: String, lit: bool, go: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(296, 54)
+	b.add_theme_font_override("font", game.pen.font)
+	b.add_theme_font_size_override("font_size", 19)
+	_restyle(b, lit)
+	b.pressed.connect(go)
+	return b
+
+
+## Gold for the main choice, green for the rest.
+func _restyle(b: Button, lit: bool) -> void:
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(state, Color.html("#26221c" if lit else game.WHITE))
+	for state in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_stylebox_override(state, game._panel(("#edac54" if state == "pressed" else "#ffcb70") if lit else ("#41675b" if state == "pressed" else "#294940")))

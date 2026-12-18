@@ -2,8 +2,9 @@ extends Node
 ## Saving, shop, names and broken files. Run: godot --headless --path . res://tests/checks.tscn
 
 const Core := preload("res://src/core.gd")
-const SAVE := "user://check_save.json"
-const BOARD := "user://check_board.json"
+## One file per run, so checks started by different sessions at once never share a save.
+var SAVE := "user://check_save_%d.json" % OS.get_process_id()
+var BOARD := "user://check_board_%d.json" % OS.get_process_id()
 var failed := 0
 
 
@@ -60,8 +61,8 @@ func _ready() -> void:
 	g.select(1, true)
 	g.select(1, true)
 	expect("double tap pays once", g.bank == 40 and g.owned == [0, 1] and g.hero == 1)
-	g.select(3)
-	expect("too expensive is refused", g.bank == 40 and g.buying == -1 and g.toast.contains("170"))
+	g.select(7)
+	expect("too expensive is refused", g.bank == 40 and g.buying == -1 and g.toast.contains("60"))
 	g.toggle_music()
 	drop(g)
 	g = fresh()
@@ -668,9 +669,262 @@ func _ready() -> void:
 	expect("bad rows are dropped", g.board_list().size() == 1 and g.board_list()[0].name == "가나다라마바사아")
 	drop(g)
 	_balance()
+	_variety()
+	_money()
+	_flow()
+	_fence()
 	clear()
 	print("failed ", failed)
 	get_tree().quit(failed)
+
+
+## A game in the middle of a run on this wave, with no enemies on the field.
+func _at(room: int) -> Node2D:
+	var g := fresh()
+	g.start({})
+	g.first = false
+	g.room = room
+	g.boss = false
+	g.foes.clear()
+	g.portals.clear()
+	g.spawn_left = 0
+	g.p = Core.Pt.new(210, 600)
+	return g
+
+
+## Steps one enemy and the floor traps for n frames.
+func _run(g: Node2D, e: Core.Foe, n: int) -> void:
+	for i in n:
+		g._step_foe(e, .016, false)
+		g._step_traps(.016, false)
+		g._step_shots(.016, false)
+		g.inv -= .016
+
+
+## Boss moves, the second big one, the tin can and the new crowns.
+func _variety() -> void:
+	clear()
+	var g := _at(15)
+	var king := _foe(g, 210, 250, 40, 4)
+	expect("wave 15 has the king", king.guard)
+	g._king_next(king)
+	var first: String = king.plan
+	g._king_next(king)
+	expect("the king charges after two volleys from wave 15", first == "volley" and king.plan == "charge")
+	king.t = .9
+	king.angle = PI
+	var hp0: int = g.hp
+	var lane := false
+	for i in 200:
+		_run(g, king, 1)
+		lane = lane or king.aim != null
+		if king.rush == null and king.aim == null:
+			break
+	expect("the charge shows its lane, runs it and hurts on it", lane and g.hp == hp0 - 1 and king.plan == "volley")
+	expect("the shield faces the charge", absf(king.angle - PI / 2) < .05)
+	drop(g)
+	g = _at(5)
+	king = _foe(g, 210, 250, 40, 4)
+	var charged := false
+	for i in 9:
+		g._king_next(king)
+		charged = charged or king.plan == "charge"
+	king.rage = true
+	var rage_charge := false
+	for i in 3:
+		g._king_next(king)
+		rage_charge = rage_charge or king.plan == "charge"
+	expect("the wave 5 king only charges once angry", not charged and rage_charge and king.legs == 0)
+	drop(g)
+
+	# The toy box: spread, bomb, spit, and the bomb ring once angry.
+	g = _at(10)
+	var box := _foe(g, 210, 250, 40, 4)
+	var seen := []
+	for i in 6:
+		g._next_plan(box, g.BOX_PLANS)
+		seen.append(box.plan)
+	box.rage = true
+	for i in 4:
+		g._next_plan(box, g.BOX_PLANS)
+		seen.append(box.plan)
+	expect("the toy box turns through its moves, the ring only angry", seen.slice(0, 6) == ["bomb", "spit", "spread", "bomb", "spit", "spread"] and seen.slice(6).has("ring") and box.bomb == (box.plan == "bomb"))
+	box.plan = "spit"
+	box.t = .9
+	box.aim = null
+	_run(g, box, 1)
+	expect("spitting marks three circles", g.traps.size() == 3 and g.traps.all(func(o: Core.Trap) -> bool: return o.kind == "spit" and o.t > .9))
+	hp0 = g.hp
+	var had: int = g.foes.size()
+	for i in 90:
+		g._step_traps(.016, false)
+	var spat: Array = g.foes.slice(had)
+	expect("each landing stands up as a plain teeth and hurts the player under it", g.traps.is_empty() and spat.size() == 3 and spat.all(func(o: Core.Foe) -> bool: return o.type == 1 and not o.elite) and g.hp == hp0 - 1)
+	drop(g)
+	g = _at(10)
+	box = _foe(g, 300, 250, 40, 4)
+	box.rage = true
+	box.plan = "ring"
+	box.t = .9
+	_run(g, box, 1)
+	var ring_ok: bool = g.traps.size() == 6 and g.traps.all(func(o: Core.Trap) -> bool: return absf(Core.span(o, box) - 96) < 30)
+	_run(g, box, 110)
+	expect("the bomb ring is laid round the box, then it warps away", ring_ok and Core.span(box, Core.Pt.new(300, 250)) > 100)
+	drop(g)
+
+	# The card king.
+	g = _at(8)
+	var card := _foe(g, 210, 250, 30, 9)
+	card.mini = true
+	card.turns = 1
+	card.plan = "fan"
+	card.t = .9
+	_run(g, card, 1)
+	var fan_aim: bool = card.aim != null
+	_run(g, card, 60)
+	expect("the card fan throws seven cards over 120 degrees", fan_aim and g.shots.size() == 7 and card.plan == "row")
+	g.shots.clear()
+	card.t = .9
+	_run(g, card, 1)
+	expect("the card row lies across the player", g.traps.size() == 1 and g.traps[0].kind == "lane" and g.near(g.p, g.traps[0], Core.Pt.new(g.traps[0].bx, g.traps[0].by), 280) < 1)
+	hp0 = g.hp
+	_run(g, card, 100)
+	expect("the row pops and hurts", g.traps.is_empty() and g.hp == hp0 - 1)
+	g.harm(card, card.h - card.full / 2, Core.Pt.new(210, 200), true)
+	expect("the card king flies into a rage at half life from wave 8", card.rage)
+	card.plan = "whirl"
+	card.t = .9
+	card.aim = null
+	g.shots.clear()
+	_run(g, card, 70)
+	expect("angry, it throws a whirl of twelve", g.shots.size() == 12)
+	drop(g)
+	g = _at(3)
+	card = _foe(g, 210, 250, 30, 5)
+	card.mini = true
+	g.harm(card, card.h - card.full / 2, Core.Pt.new(210, 200), true)
+	g._train_rest(card)
+	expect("the wave 3 train stays calm and never lays track", not card.rage and card.plan == "rush")
+	drop(g)
+
+	# The big train's track run.
+	g = _at(13)
+	var train := _foe(g, 100, 300, 30, 5)
+	train.mini = true
+	g._train_rest(train)
+	expect("from wave 13 the train's next run lays track", train.plan == "loop" and train.legs == g.LOOP_LEGS)
+	train.dazed = 0
+	train.t = .9
+	for i in 600:
+		_run(g, train, 1)
+		if train.dazed > 0:
+			break
+	expect("the track run turns and lays three stretches", g.tracks.size() == 3 and g.tracks.all(func(o: Core.Track) -> bool: return Core.hypot(o.bx - o.x, o.by - o.y) > 40))
+	var bit: Core.Track = g.tracks[0]
+	g.p = Core.Pt.new((bit.x + bit.bx) / 2, (bit.y + bit.by) / 2)
+	g.inv = 0
+	hp0 = g.hp
+	g._step_traps(.016, false)
+	var hurt_on: bool = g.hp == hp0 - 1
+	g.inv = 0
+	g._step_traps(.016, true)
+	expect("standing on the track hurts, dashing over it does not", hurt_on and g.hp == hp0 - 1)
+	for i in 260:
+		g._step_traps(.016, false)
+	expect("the track fades", g.tracks.is_empty())
+	expect("mini boss partners from wave 13", g.partner(3) == 0 and g.partner(8) == 0 and g.partner(13) == 7 and g.partner(18) == 7 and g.partner(23) == 9 and g.partner(28) == 5 and g.partner(14) == 0)
+	drop(g)
+
+	# The second big one.
+	g = _at(12)
+	g.p = Core.Pt.new(210, 600)
+	g.next_wave()
+	var bigs: Array = g.portals.filter(func(o: Core.Portal) -> bool: return o.mini).map(func(o: Core.Portal) -> int: return o.type)
+	expect("wave 13 brings the big train and a big frog", bigs.size() == 2 and bigs.has(5) and bigs.has(7))
+	drop(g)
+	g = _at(13)
+	var frog := _foe(g, 210, 250, 12, 7)
+	frog.mini = true
+	var pal := _foe(g, 210, 560, 3, 1)
+	frog.t = .9
+	_run(g, frog, 1)
+	expect("the big frog marks three hops in a row", g.traps.size() == 3 and g.traps[2].t > g.traps[1].t and g.traps[1].t > g.traps[0].t)
+	g.p = Core.Pt.new(60, 650)
+	_run(g, frog, 140)
+	expect("its landings hurt enemies too", pal.h < 3 and g.traps.is_empty())
+	drop(g)
+
+	# Later boss cycles bring company.
+	for pair in [[14, "crowns"], [19, "card"], [24, "train"]]:
+		g = _at(pair[0])
+		g.next_wave()
+		var crowns: int = g.portals.filter(func(o: Core.Portal) -> bool: return o.crown >= 0).size()
+		var big: Array = g.portals.filter(func(o: Core.Portal) -> bool: return o.mini).map(func(o: Core.Portal) -> int: return o.type)
+		var ok: bool = crowns == 2 if pair[1] == "crowns" else big == [9] if pair[1] == "card" else big == [5] and crowns == 1
+		expect("wave %d boss brings company: %s" % [g.room, pair[1]], g.boss and ok)
+		drop(g)
+	g = _at(4)
+	g.next_wave()
+	expect("wave 5 boss comes alone", g.portals.all(func(o: Core.Portal) -> bool: return not o.mini and o.crown < 0))
+	drop(g)
+
+	# The tin can.
+	g = _at(14)
+	var can := _foe(g, 210, 300, 2, 14)
+	expect("the tin can has its tip and picture", g.KIND_TIPS.has(14) and g.MOBS.has(g.foe_sprite(can)) and g.INTRO[14] == 14)
+	can.t = .9
+	_run(g, can, 1)
+	var lid_aim: bool = can.aim != null and can.aim.left <= g.LID_REACH
+	_run(g, can, 58)
+	var out: bool = g.shots.size() == 1 and g.shots[0].back > 0
+	var far := 0.0
+	for i in 200:
+		_run(g, can, 1)
+		if g.shots.size():
+			far = maxf(far, Core.span(g.shots[0], can))
+		else:
+			break
+	expect("the lid flies out to its mark and comes home", lid_aim and out and far > 150 and g.shots.is_empty())
+	drop(g)
+
+	# Green and orange crowns.
+	g = _at(16)
+	var split := _foe(g, 210, 300, 2, 3)
+	g._crown_up(split, 3)
+	g.harm(split, 99, Core.Pt.new(210, 400), true)
+	expect("a green crown splits into two plain ones", g.portals.size() == 2 and g.portals.all(func(o: Core.Portal) -> bool: return o.plain and o.type == 3))
+	var fire := _foe(g, 300, 300, 2, 1)
+	g._crown_up(fire, 4)
+	g.harm(fire, 99, Core.Pt.new(300, 400), true)
+	g.p = Core.Pt.new(300, 310)
+	g.inv = 0
+	hp0 = g.hp
+	g._step_traps(.1, false)
+	var early: bool = g.hp == hp0
+	for i in 10:
+		g._step_traps(.1, false)
+	expect("an orange crown leaves embers that catch after a moment", g.tracks.size() == 1 and g.tracks[0].ember and early and g.hp == hp0 - 1)
+	expect("five crowns have colours and tips", g.CROWN_INK.size() == 5 and g.ELITE_TIPS.size() == 5)
+	g.room = 16
+	g.spawned = 0
+	var ranks := {}
+	for i in 40:
+		g.enemy(1, 210, 300, 5)
+		if g.foes[-1].elite:
+			ranks[g.foes[-1].rank] = true
+	expect("from wave 16 all five crowns turn up", ranks.size() == 5)
+	g.room = 12
+	ranks = {}
+	for i in 40:
+		g.enemy(1, 210, 300, 5)
+		if g.foes[-1].elite:
+			ranks[g.foes[-1].rank] = true
+	expect("before wave 16 only the first three", ranks.keys().all(func(k: int) -> bool: return k < 3))
+	for w in [3, 5, 8, 10, 13, 15, 18, 20, 23, 25, 28, 30]:
+		var line: Array = g.boss_intro(w, w % 5 == 0)
+		if line[1] == "" or line[1].contains("·") or line[1].length() > 24:
+			expect("boss line for wave %d is short and plain" % w, false)
+	drop(g)
 
 
 func _seg(ax: float, ay: float, bx: float, by: float, kind := "", foe: Core.Foe = null) -> Core.Seg:
@@ -865,4 +1119,395 @@ func _balance() -> void:
 	g = fresh()
 	g.start({"aug": 18})
 	expect("greed held from the start costs its heart too", g.cap == 4 and g.hp == 4)
+	drop(g)
+
+
+## Coins, diamonds, the hero split and the capsule draw.
+func _money() -> void:
+	var Cap := preload("res://src/capsule.gd")
+	clear()
+	var g := fresh()
+	expect("a new save has no diamonds and no draws", g.dia == 0 and g.pity == 0 and g.draws == 0 and g.boss_paid == 0)
+	drop(g)
+	# A save from before diamonds: capsule heroes already bought with gold stay owned and chosen.
+	put(SAVE, "{\"bank\":345,\"owned\":[0,1,2,3],\"hero\":3,\"best\":12,\"high\":9000,\"sound\":true,\"music\":true,\"trails\":[0,2],\"trail\":2}")
+	g = fresh()
+	expect("an old save loads with its coins and heroes", g.bank == 345 and g.owned == [0, 1, 2, 3] and g.hero == 3 and g.best == 12 and g.trail_style == 2)
+	expect("and starts with no diamonds", g.dia == 0 and g.pity == 0 and g.attend_day == 0)
+	g.dia = 77
+	g.pity = 4
+	g.draws = 13
+	g.boss_paid = 15
+	g.save()
+	drop(g)
+	g = fresh()
+	expect("diamonds, pity and boss clears survive a restart", g.dia == 77 and g.pity == 4 and g.draws == 13 and g.boss_paid == 15 and g.bank == 345)
+	var saved: Variant = g.read_json(SAVE)
+	expect("coins keep the old save name", saved is Dictionary and saved.bank == 345 and saved.dia == 77)
+	drop(g)
+	put(SAVE, "{\"dia\":-3,\"capsule\":{\"pity\":44,\"draws\":\"x\"},\"attend\":null,\"boss_dia\":2.5}")
+	g = fresh()
+	expect("broken diamond fields read as safe values", g.dia == 0 and g.pity == Cap.PITY - 1 and g.draws == 0 and g.attend_day == 0 and g.boss_paid == 0)
+	drop(g)
+	# The split: the duck is free, four heroes for coins, four from the capsule only.
+	clear()
+	g = fresh()
+	var coin_heroes := []
+	for i in g.CAST.size():
+		if g.CAST[i][2] > 0:
+			coin_heroes.append(i)
+	expect("coin heroes and capsule heroes split the cast", coin_heroes == [1, 5, 7] and Cap.HEROES == [2, 6, 4, 3] and g.CAST[0][2] == 0)
+	var every := true
+	for h in Cap.HEROES:
+		every = every and g.CAST[h][2] == 0 and Cap.POOL.any(func(o: Array) -> bool: return o[0] == "hero" and o[1] == h)
+	expect("every capsule hero is in the capsule and has no coin price", every)
+	g.bank = 999
+	g.open_shop()
+	g.select(4, true)
+	expect("a capsule hero in the shop opens the capsule and costs nothing", g.mode == "capsule" and g.bank == 999 and not g.owned.has(4))
+	g.close_capsule()
+	expect("closing goes back to the shop", g.mode == "shop")
+	# Odds.
+	var total := 0.0
+	var sure := 0.0
+	var grades := 0.0
+	for i in Cap.POOL.size():
+		total += Cap.percent(i)
+		sure += Cap.percent(i, true)
+	for k in Cap.GRADES.size():
+		grades += Cap.grade_percent(k)
+	expect("the odds add to 100%", Cap.weight_sum(false) == 1000 and is_equal_approx(total, 100) and is_equal_approx(sure, 100) and is_equal_approx(grades, 100))
+	expect("the shown odds", Cap.percent(0) == 35 and Cap.percent(1) == 20 and Cap.percent(2) == 8 and Cap.percent(8) == 4 and is_equal_approx(Cap.percent(8, true), 400.0 / 23))
+	expect("three tiers, blue, purple and gold", Cap.GRADES == ["일반", "에픽", "전설"] and Cap.SHEET == ["blue", "purple", "gold"] and Cap.GRADE_INK.size() == 3 and Cap.DUPE_COINS.size() == 3)
+	var Rv := preload("res://art/ui/capsule/reveal/list.gd")
+	var art_ok: bool = Rv.SHEETS.has("machine") and Rv.SHEETS.has("machine_ten_a") and Rv.SHEETS.has("machine_ten_b")
+	for k in 3:
+		for name in ["cap_" + Cap.SHEET[k], "cap_%s_s" % Cap.SHEET[k], "pop_%d" % (k + 1)]:
+			art_ok = art_ok and Rv.SHEETS.has(name) and ResourceLoader.exists("res://art/ui/capsule/reveal/%s.webp" % name)
+	for o in Cap.POOL:
+		if o[0] == "hero":
+			var id: String = g.CAST[o[1]][1]
+			art_ok = art_ok and Rv.ANCHORS.has(id) and Rv.SHEETS.get("hero_" + id, {}).get("frames", 0) == 32 and Rv.SHEETS.has("hero_%s_s" % id)
+	expect("every tier and every hero in the capsule has its reveal art", art_ok)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var heroes := 0
+	var gold := 0
+	for n in 20000:
+		var i: int = Cap.roll(rng, 0)
+		if Cap.POOL[i][0] == "hero":
+			heroes += 1
+		if i == 8:
+			gold += 1
+	expect("20000 draws land near the odds", absf(heroes / 200.0 - 45) < 1.2 and absf(gold / 200.0 - 4) < .6)
+	var pity_ok := true
+	for n in 2000:
+		pity_ok = pity_ok and Cap.POOL[Cap.roll(rng, Cap.PITY - 1)][3] >= 1
+	expect("the tenth draw with nothing 에픽 is always 에픽 or better", pity_ok)
+	# Drawing.
+	g.dia = 29
+	var none: Array = g.draw_capsules(1)
+	expect("too few diamonds draws nothing", none.is_empty() and g.dia == 29 and g.cap_show.is_empty() and g.toast.contains("1"))
+	g.dia = Cap.COST_TEN + 5
+	g.bank = 0
+	g.capsule_rng.seed = 3
+	var rolls0: int = g.rolls
+	var got: Array = g.draw_capsules(10)
+	var coins := 0
+	var fresh_heroes := 0
+	var tail := 0
+	for r in got:
+		coins += r.coins
+		if r.new:
+			fresh_heroes += 1
+		tail = 0 if r.grade >= 1 else tail + 1
+	expect("ten draws cost their price and pay out at once", got.size() == 10 and g.dia == 5 and g.draws == 10 and g.bank == coins and g.owned.size() == 1 + fresh_heroes)
+	expect("the pity counter counts draws since the last 에픽", g.pity == tail)
+	expect("a draw never touches the fight's random source", g.rolls == rolls0)
+	expect("the show starts with the best prize", g.cap_show.size() and g.cap_show.list[g.cap_show.lead].grade == got.map(func(r: Dictionary) -> int: return r.grade).max())
+	g.cap_skip()
+	expect("a tap jumps to the prize", g.ui_time - g.cap_show.t0 >= g._cap_reveal(g.cap_show))
+	expect("ten draws reveal once every capsule is open", g.cap_show.ten and is_equal_approx(g._cap_reveal(g.cap_show), Cap.ten_reveal(got.map(func(r: Dictionary) -> int: return r.grade))))
+	g.cap_done()
+	expect("and then the machine again", g.cap_show.is_empty())
+	expect("one draw follows the art's frames", is_equal_approx(Cap.one_reveal(), (25 + 56) / 24.0) and Cap.hero_frame(40) == 0 and Cap.hero_frame(44) == 0 and Cap.hero_frame(56) == 10 and Cap.hero_frame(200) == 31)
+	var starts: Array = Cap.ten_starts([0, 0, 2, 0, 1, 0, 0, 0, 0, 0])
+	expect("ten open two frames apart, the 전설 last and a beat later", starts[0] == 54 and starts[1] == 56 and starts[3] == 58 and starts[9] == 70 and starts[2] == 83)
+	expect("a 전설 rests at its frame 37", Cap.ten_frame(83 + 23, 83, true) == 37 and Cap.ten_frame(83 + 30, 83, true) == 37 and Cap.ten_frame(83 + 31, 83, true) == 38 and Cap.ten_frame(54 + 30, 54, false) == 44)
+	drop(g)
+	g = fresh()
+	expect("a draw is saved before its show ends", g.dia == 5 and g.draws == 10 and g.owned.size() == 1 + fresh_heroes)
+	# Pity and duplicates.
+	g.owned = [0, 1, 2, 3, 4, 5, 6, 7]
+	g.pity = Cap.PITY - 1
+	g.dia = Cap.COST_ONE
+	g.bank = 0
+	var one: Array = g.draw_capsules(1)
+	expect("pity gives 에픽 or better on the tenth draw", one.size() == 1 and one[0].grade >= 1 and one[0].hero >= 0 and g.pity == 0)
+	expect("a hero already owned turns into coins", not one[0].new and one[0].coins == Cap.DUPE_COINS[one[0].grade] and g.bank == one[0].coins and g.owned.size() == 8)
+	g.cap_show = {}
+	drop(g)
+	# Free diamonds: attendance once a day, the first clear of each boss wave once.
+	clear()
+	g = fresh()
+	var day: int = g.day_now.call()
+	expect("attendance pays once a day", g.attend() and g.dia == g.ATTEND_DIA and not g.attend() and g.dia == g.ATTEND_DIA)
+	g.day_now = func() -> int: return day + 1
+	expect("and again the next day", g.attend() and g.dia == 2 * g.ATTEND_DIA)
+	drop(g)
+	g = _at(5)
+	var d0: int = g.dia
+	g.boss_cleared()
+	g.boss_cleared()
+	expect("a boss wave's first clear pays diamonds once", g.dia == d0 + g.BOSS_DIA and g.boss_paid == 5 and g.run_dia == g.BOSS_DIA)
+	g.room = 7
+	g.boss_cleared()
+	g.room = 10
+	g.boss_cleared()
+	g.room = 5
+	g.boss_cleared()
+	expect("only boss waves, only further ones", g.dia == d0 + 2 * g.BOSS_DIA and g.boss_paid == 10)
+	g.run_kit = {"daily": g.daily_today()}
+	g.room = 15
+	g.boss_cleared()
+	expect("daily runs pay no boss diamonds", g.dia == d0 + 2 * g.BOSS_DIA)
+	g.run_kit = {}
+	var list: Array = g.missions_today()
+	g.mission_paid = [true, true, false]
+	var m: Array = g.MISSIONS[list[2]]
+	g.mission(m[0], m[2], true)
+	expect("finishing all three missions pays diamonds too", not g.mission_paid.has(false) and g.dia == d0 + 2 * g.BOSS_DIA + g.MISSION_DIA)
+	g.start({})
+	expect("a new run counts its own diamonds", g.run_dia == 0)
+	drop(g)
+	clear()
+
+
+## Title, lobby, profile and the departure items: every screen opens and comes back.
+func _flow() -> void:
+	clear()
+	var g := fresh()
+	expect("tests open on the lobby, not the title", g.mode == "home" and not g.show_title)
+	expect("a first visit has no login yet", g.account == "" and g.plays == 0)
+	g.mode = "title"
+	g._title_soon("google")
+	expect("Google sign-in is only a coming-soon panel", g.title_panel == "google" and g.account == "" and g.mode == "title")
+	g.title_back()
+	expect("back closes the panel", g.title_panel == "" and g.mode == "title")
+	g._title_soon("apple")
+	g._title_soon("")
+	g.enter_lobby()
+	expect("a tap on the title goes to the lobby as a guest", g.mode == "home" and g.account == "guest")
+	drop(g)
+	g = fresh()
+	var saved: Variant = g.read_json(SAVE)
+	expect("the guest login is saved", g.account == "guest" and saved is Dictionary and saved.login == "guest")
+	drop(g)
+	put(SAVE, "{\"bank\":50,\"owned\":[0,1],\"hero\":1,\"best\":7,\"high\":1200}")
+	g = fresh()
+	expect("a save from before the title counts as a returning guest", g.account == "guest" and g.bank == 50 and g.hero == 1)
+	# A Google sign-in on the web marks the save, and survives a restart.
+	g.online.ready = true
+	g.online.signed_in = true
+	g.online.user_name = "감자"
+	g.save()
+	saved = g.read_json(SAVE)
+	expect("a Google sign-in is saved", g.account == "google" and saved is Dictionary and saved.login == "google")
+	drop(g)
+	g = fresh()
+	expect("the Google login survives a restart", g.account == "google")
+	g.online.ready = true
+	g.save()
+	saved = g.read_json(SAVE)
+	expect("signing out turns it back to a guest", g.account == "guest" and saved.login == "guest")
+	g.open_profile()
+	expect("the profile opens", g.mode == "profile")
+	g._go_back()
+	expect("and back goes to the lobby", g.mode == "home")
+	g.open_shop()
+	g.open_capsule()
+	g.close_capsule()
+	expect("the shop's capsule tab comes back to the shop", g.mode == "shop")
+	g.close_shop()
+	g.go_ready()
+	g.bank = 100
+	g._gear_toggle("heart", "하트 +1")
+	expect("a heart can be bought for one run", g.gear_picks.has("heart") and g._gear_total() == g.GEAR_PRICE.heart)
+	var plays0: int = g.plays
+	g.begin_run()
+	expect("it adds a heart to this run only", g.mode == "play" and g.cap == 6 and g.hp == 6 and g.bank == 100 - g.GEAR_PRICE.heart)
+	expect("a run counts as a play", g.plays == plays0 + 1)
+	g.give_up()
+	g.go_home()
+	g.go_ready()
+	g.begin_run()
+	expect("the next run is back to five hearts", g.cap == 5)
+	drop(g)
+	g = fresh()
+	expect("plays survive a restart", g.plays == plays0 + 2)
+	drop(g)
+	clear()
+
+
+## How far o sits inside the fence and outside every pillar, less pad. Negative means it is past one.
+func _gap(g: Node2D, o: Core.Pt, pad: float) -> float:
+	var m := INF
+	for w in g.edges:
+		m = minf(m, g.inset(o, w) - pad)
+	for r in g.rocks:
+		m = minf(m, g.rock_gap(o, r) - pad)
+	return m
+
+
+## The first thing on the floor that is past the fence or in a pillar, or empty.
+func _stray(g: Node2D) -> String:
+	for e: Core.Foe in g.foes:
+		if e.h > 0 and _gap(g, e, e.r) < -.01:
+			return "enemy %d at %.1f, %.1f" % [e.type, e.x, e.y]
+	for o: Core.Gem in g.gems:
+		if _gap(g, o, g.GEM_PAD) < -.01:
+			return "XP shard at %.1f, %.1f" % [o.x, o.y]
+	for o: Core.Item in g.items:
+		if _gap(g, o, g.ITEM_PAD) < -.01:
+			return "item at %.1f, %.1f" % [o.x, o.y]
+	for o: Core.Portal in g.portals:
+		if _gap(g, o, g.body_r(o.type, o.mini)) < -.01:
+			return "spawn point at %.1f, %.1f" % [o.x, o.y]
+	for o: Core.Trap in g.traps:
+		if _gap(g, o, 0) < -.01:
+			return "bomb mark at %.1f, %.1f" % [o.x, o.y]
+	for o: Core.Corpse in g.corpses:
+		if _gap(g, o.e, o.e.r) < -.01:
+			return "thrown body at %.1f, %.1f" % [o.e.x, o.e.y]
+	return ""
+
+
+## The first wave that is played on floor f.
+func _floor_wave(g: Node2D, f: int) -> int:
+	return 2 * g.TOUR.find(f) + 1
+
+
+## Nothing that moves leaves the fence or stands in a pillar or the pond, on every floor and while one bends into the next.
+func _fence() -> void:
+	clear()
+	var g := _at(5)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	g.levels[11] = 1
+	var kinds := [1, 2, 3, 4, 5, 7]
+	for f in 6:
+		g.room = _floor_wave(g, f)
+		g.rebuild()
+		var where := ""
+		var tried := 0
+		# The shared clamp, from anywhere, with any pad up to the king's.
+		for i in 400:
+			var o := Core.Pt.new(rng.randf_range(-60, 480), rng.randf_range(60, 740))
+			var pad := rng.randf_range(0, 53)
+			g.keep(o, pad)
+			if _gap(g, o, pad) < -.01 and where.is_empty():
+				where = "clamp %.1f, %.1f pad %.1f" % [o.x, o.y, pad]
+		# Bosses and big ones beaten anywhere, walls and corners too: shards, hearts and magnets land inside.
+		for i in 60:
+			var big := i % 3 == 0
+			var e := _foe(g, rng.randf_range(0, 420), rng.randf_range(100, 700), 3, 4 if i % 2 else kinds[i % kinds.size()])
+			e.mini = big and e.type != 4
+			g.drop(e)
+			if where.is_empty():
+				where = _stray(g)
+			g.foes.clear()
+		tried += g.gems.size() + g.items.size()
+		g.gems.clear()
+		g.items.clear()
+		# Knocked back hard along a random line.
+		for i in 60:
+			var e := _foe(g, rng.randf_range(20, 400), rng.randf_range(110, 690), 999, kinds[i % 3])
+			var a := rng.randf_range(0, TAU)
+			g.dash = Core.Dash.new()
+			g.bash(e, _seg(e.x - cos(a) * 60, e.y - sin(a) * 60, e.x, e.y, "enemy", e))
+			g.dash = null
+			if where.is_empty():
+				where = _stray(g)
+			g.foes.clear()
+		# Walking at a hero who stands past the fence, then charging at the wall.
+		for i in 12:
+			var e := _foe(g, rng.randf_range(20, 400), rng.randf_range(110, 690), 999, kinds[i % kinds.size()])
+			e.mini = i % 4 == 0
+			e.r = g.body_r(e.type, e.mini)
+			var a := rng.randf_range(0, TAU)
+			g.p = Core.Pt.new(210 + cos(a) * 420, 400 + sin(a) * 420)
+			for j in 240:
+				e.t = 5
+				g._patrol(e, .016)
+			if where.is_empty():
+				where = _stray(g)
+			if e.type != 5:
+				g.foes.clear()
+				continue
+			e.angle = a
+			e.aim = Core.Aim.new(g.p.x, g.p.y)
+			g._aim_rush(e)
+			e.rush = e.aim
+			e.aim = null
+			e.dazed = 0
+			for j in 90:
+				if e.rush:
+					g._special_step(e, .016, false)
+			if where.is_empty():
+				where = _stray(g)
+			g.foes.clear()
+		g.p = Core.Pt.new(210, 600)
+		# Beaten bodies thrown at the rail.
+		for i in 8:
+			var e := _foe(g, rng.randf_range(20, 400), rng.randf_range(110, 690), 1)
+			var body := Core.Corpse.new()
+			body.e = e.copy()
+			var a := rng.randf_range(0, TAU)
+			body.vx = cos(a) * 620
+			body.vy = sin(a) * 620
+			g.corpses.append(body)
+			g.foes.clear()
+		for j in 20:
+			g.step_acts(.016)
+			if where.is_empty():
+				where = _stray(g)
+		g.corpses.clear()
+		expect("floor %d keeps everything inside its fence and out of its pillars (%d drops) %s" % [f, tried, where], where.is_empty() and tried > 100)
+	# Every floor bends into the next with a field full of shards, items and spawn points.
+	for i in g.TOUR.size():
+		var from: int = g.TOUR[i]
+		var to: int = g.TOUR[(i + 1) % g.TOUR.size()]
+		g.room = _floor_wave(g, from)
+		g.rebuild()
+		g.gems.clear()
+		g.items.clear()
+		g.portals.clear()
+		for j in 80:
+			var q := Core.Gem.new(rng.randf_range(0, 420), rng.randf_range(100, 700))
+			g.gems.append(g.keep(q, g.GEM_PAD))
+		for j in 8:
+			var o := Core.Item.new(rng.randf_range(0, 420), rng.randf_range(100, 700))
+			g.items.append(g.keep(o, g.ITEM_PAD))
+		for j in 4:
+			var q: Core.Pt = g.keep(Core.Pt.new(rng.randf_range(0, 420), rng.randf_range(100, 700)), 19)
+			g._portal(1, q.x, q.y, 9)
+		var before: Array = g.gems.map(func(o: Core.Gem) -> Vector2: return Vector2(o.x, o.y))
+		var start: Array = g.gems.map(func(o: Core.Gem) -> Core.Pt: return Core.Pt.new(o.x, o.y))
+		g.begin_morph(to)
+		var where := ""
+		var steps := 0
+		while g.morph.size() and steps < 200:
+			g.step_morph(.016)
+			steps += 1
+			if where.is_empty():
+				where = _stray(g)
+		# Shards the wall swept up slide along it to about the nearest spot inside: none is thrown across the field.
+		var far := 0.0
+		var moved := 0
+		for j in g.gems.size():
+			var end: Core.Pt = g.keep(start[j], g.GEM_PAD)
+			far = maxf(far, Core.hypot(end.x - g.gems[j].x, end.y - g.gems[j].y))
+			if before[j].distance_to(Vector2(g.gems[j].x, g.gems[j].y)) > 1:
+				moved += 1
+		expect("floor %d bends into %d with nothing left outside %s, %d shards swept, at most %.0f from the nearest spot" % [from, to, where, moved, far], where.is_empty() and steps < 200 and far < 40)
 	drop(g)

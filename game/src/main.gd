@@ -16,6 +16,7 @@ func _ready() -> void:
 			ui_skin = "toy"
 	load_art()
 	load_save()
+	online.setup(self)
 	feats_check(true)
 	setup_sound()
 	var ramp := Gradient.new()
@@ -29,7 +30,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_place)
 	_place()
 	start()
-	mode = "home"
+	mode = "title" if show_title else "home"
 	if OS.is_debug_build() and OS.has_feature("pc"):
 		_debug_panel()
 
@@ -87,6 +88,9 @@ func _go_back() -> void:
 		"play", "rest": pause()
 		"pause": _resume()
 		"shop": _cancel_buy() if buying >= 0 else close_shop()
+		"capsule": capsule_back()
+		"title": title_back()
+		"profile": go_home()
 		"board": close_board()
 		"ready", "lost", "daily", "feats", "missions": go_home()
 		"home": get_tree().quit()
@@ -111,6 +115,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	frame(minf(.06, delta))
+	online.tick(delta)
 
 
 func frame(dt: float) -> void:
@@ -159,6 +164,9 @@ func paint() -> void:
 		"feats": feats_ui()
 		"missions": missions_ui()
 		"shop": shop_ui()
+		"capsule": capsule_ui()
+		"title": title_ui()
+		"profile": profile_ui()
 		"board": board_ui()
 		"pause", "lost": camp_menu()
 		_: _fight(guide)
@@ -280,8 +288,10 @@ func _arrow_lane(a: Pt, b: Pt, r: float, color: String, stop := false, previous:
 	pen.restore()
 
 
+## A shot leaves from the middle of e and hits within TG_SHOT of its path. It flies on to a wall; the lane shows
+## the first d of the way.
 func _shot_lane(e: Foe, a: float, d: float) -> void:
-	_arrow_lane(Pt.new(e.x + 38 * cos(a), e.y + 38 * sin(a)), Pt.new(e.x + d * cos(a), e.y + d * sin(a)), 9, "#ff987c")
+	tg_lane(Pt.new(e.x - TG_SHOT * cos(a), e.y - TG_SHOT * sin(a)), Pt.new(e.x + d * cos(a), e.y + d * sin(a)), TG_SHOT, tg_clock(e))
 
 
 func _sling() -> void:
@@ -341,32 +351,36 @@ func _reticle(x: float, y: float, color: String) -> void:
 # Around the hero
 
 func _dash_ring() -> void:
-	# The same bars, lying on the ground round the feet. Only the near side shows, left to right.
+	# A segmented ring lying flat on the ground round the feet, one piece per dash, filling clockwise from the front.
 	var n := slots()
-	var span := 3.9
 	var r := dash_radius() + 2
-	var gap := 9 / r
-	var step := (span + gap) / n
+	var gap := 7.0 / r
+	var step := TAU / n
+	var cx := p.x
+	var cy := p.y + 14
+	var piece := func(i: int, fill: float, outer: Color, inner: Color, lift := 0.0) -> void:
+		var a0 := PI / 2 + i * step + gap / 2
+		var a1 := a0 + (step - gap) * fill
+		var k := maxi(3, ceili(24 * (a1 - a0) / step))
+		var points := PackedVector2Array()
+		var colors := PackedColorArray()
+		for j in k + 1:
+			var a := a0 + (a1 - a0) * j / k
+			points.append(Vector2(cx + cos(a) * (r + 4), cy + lift + sin(a) * (r + 4) * DEPTH))
+			points.append(Vector2(cx + cos(a) * (r - 4), cy + lift + sin(a) * (r - 4) * DEPTH))
+			colors.append(outer)
+			colors.append(inner)
+		pen.strip(points, colors)
 	for i in n:
-		var from := PI / 2 + span / 2 - i * step
-		var bar := func(fill: float, color: String, w: float) -> void:
-			var points := PackedVector2Array()
-			for j in 13:
-				var a := from - (step - gap) * fill * j / 12
-				points.append(Vector2(p.x + cos(a) * r, p.y + 14 + sin(a) * r * DEPTH))
-			pen.stroke(points, color, w)
-		bar.call(1, DARK, 11)
-		bar.call(1, "#385258", 6)
+		piece.call(i, 1, Color(.03, .1, .13, .2), Color(.03, .1, .13, .2), 1.5)
+		piece.call(i, 1, Color(.03, .1, .13, .42), Color(.1, .2, .22, .3))
 		if i < charges:
-			bar.call(1, "#48e8bc", 7)
-			bar.call(1, "#baffeb", 3)
+			piece.call(i, 1, Color("#33cfa6"), Color("#c8fff0"))
 			if i == charges - 1 and charge_pulse > 0:
-				pen.save()
-				pen.alpha *= charge_pulse / .16
-				bar.call(1, WHITE, 7)
-				pen.restore()
+				var w := Color(1, 1, 1, .85 * charge_pulse / .16)
+				piece.call(i, 1, w, w)
 		elif i == charges and refill > 0:
-			bar.call(minf(1, refill / delay()), "#78acaa", 6)
+			piece.call(i, minf(1, refill / delay()), Color(.47, .72, .7, .75), Color(.75, .92, .9, .75))
 
 
 func _blade_fan(col: String) -> void:
@@ -473,9 +487,13 @@ func _crown_pop(e: Foe, bar_y: float) -> void:
 	pen.restore()
 
 
-## A small crown beside an elite's life bar: gold, blue for fast, purple for tough (CROWN_INK).
+## A small crown beside an elite's life bar: gold, blue for fast, purple for tough, green splits, orange burns (CROWN_INK).
 
 func _crown(x: float, y: float, rank := 0) -> void:
+	# Green splits, orange leaves embers. Their sheet is shot 28 px wide; shown as wide as the others, foot on theirs.
+	if rank >= 3:
+		extra(["crown_green", "crown_orange"][rank - 3], 0, x, y - .7, 0, .625)
+		return
 	vfx(["crown_gold", "crown_blue", "crown_purple"][rank], x, y + 4, 0, 0, .62)
 
 
@@ -497,24 +515,232 @@ func _life_bar(e: Foe, x: float, y: float, w: float) -> void:
 
 
 func _marks(e: Foe) -> void:
+	# The music box guards every foe whose middle is nearer than 126 (field.gd ward).
 	if e.type == 10:
-		pen.ring(e.x, e.y, 126, "#b799ff14")
-		pen.dash = 4
-		pen.gap = 7
-		pen.ring(e.x, e.y, 126, "#cfadff95", 1.5)
-		pen.dash = 0
+		tg_ring(e.x, e.y, 126)
 		for o in foes:
 			if ward(o) == e:
-				pen.line(e.x, e.y, o.x, o.y, "#e5c2ff99", 2)
+				tg_link(e, o)
+	# The yoyo pair is one link, drawn once.
 	elif e.type == 12 and e.twin and e.twin.h > 0:
-		pen.dash = 6
-		pen.gap = 4
-		pen.line(e.x, e.y, e.twin.x, e.twin.y, "#ffe398", 2)
-		pen.dash = 0
+		if foes.find(e) < foes.find(e.twin):
+			tg_link(e, e.twin)
+	# Popped, the puffer hurts every foe nearer than 98 (combat.gd).
 	elif e.type == 11 and drag:
-		pen.ring(e.x, e.y, 98, "#ffbd6477", 2)
+		tg_ring(e.x, e.y, 98)
 	elif e.type == 13:
 		pen.ring(e.x, e.y, 31, "#cde6a3", 2)
+
+
+## Attack warnings from art/vfx/telegraph (tools/pack_telegraph.cjs). Circle, fan and lane come coloured and lit, so
+## they are drawn as they are; slam, ring and link get the map cartoon light. No outline on any. The edge of the art
+## is the edge of the hit.
+const TG := preload("res://art/vfx/telegraph/list.gd").LIST
+## The last part of a wind-up, when the warning turns red and pops.
+const TG_RED := .25
+## A shot hits the player within this much of its middle (combat.gd _step_shots).
+const TG_SHOT := 18.0
+var tg_sheets := {}
+var tg_look: ShaderMaterial
+## Each warning's whole wind-up, kept from the frame it first shows: foe -> [whole, last t].
+var tg_wait := {}
+
+
+func tg_sheet(id: String) -> Texture2D:
+	if not tg_sheets.has(id):
+		tg_sheets[id] = load("res://art/vfx/telegraph/%s.webp" % id)
+	return tg_sheets[id]
+
+
+## How far foe e is into its warning: 0 to 1 while it fills, then 1 to 2 through the red part.
+## No foe: the attack is already under way, so the warning stays fully red.
+## The drawing helpers below take this clock, so a floor trap can pass tg_count instead.
+func tg_clock(e: Foe) -> float:
+	if not e:
+		return 2.0
+	var t := maxf(0, e.t)
+	var seen: Array = tg_wait.get(e, [])
+	# A fresh wind-up starts from whatever time is left, so a short second leg plays the whole fill too.
+	if seen.is_empty() or t > seen[1] + .0001:
+		for o: Foe in tg_wait.keys():
+			if not foes.has(o):
+				tg_wait.erase(o)
+		seen = [maxf(t, .001), t]
+		tg_wait[e] = seen
+	seen[1] = t
+	return tg_count(t, seen[0])
+
+
+## The same for anything that counts t down from whole, such as a floor trap.
+func tg_count(t: float, whole: float) -> float:
+	t = maxf(0, t)
+	whole = maxf(whole, .001)
+	if whole <= TG_RED:
+		return 1 + (whole - t) / whole
+	if t > TG_RED:
+		return (whole - t) / (whole - TG_RED)
+	return 1 + (TG_RED - t) / TG_RED
+
+
+## Cell of a 12 fill + 6 snap sheet for a clock from tg_clock.
+func tg_cell(c: float) -> int:
+	return clampi(floori(c * 12), 0, 11) if c < 1 else 12 + mini(5, floori((c - 1) * 6))
+
+
+func tg_part(id: String, cell: int) -> Rect2:
+	var o: Dictionary = TG[id]
+	var w: float = o.w
+	var h: float = o.h
+	var pad: float = o.pad
+	var across: int = o.across
+	@warning_ignore("integer_division")
+	return Rect2(cell % across * (w + 2 * pad) + pad, cell / across * (h + 2 * pad) + pad, w, h)
+
+
+## A landing, a bomb or a puddle: every spot within r of x, y is hit.
+func tg_circle(x: float, y: float, r: float, c: float) -> void:
+	pen.part(tg_sheet("circle"), tg_part("circle", tg_cell(c)), x - r, y - r, 2 * r, 2 * r)
+
+
+## A 120 degree fan of radius r from x, y facing a. It fills from the monster outwards.
+func tg_fan(x: float, y: float, r: float, a: float, c: float) -> void:
+	var o: Dictionary = TG.fan
+	var w: float = r * o.w / o.h
+	pen.save()
+	pen.translate(x, y)
+	pen.rotate(a + PI / 2)
+	pen.part(tg_sheet("fan"), tg_part("fan", tg_cell(c)), -w / 2, -r, w, r)
+	pen.restore()
+
+
+## A lane from a to b, half wide on each side: a is the near edge of the hit, under the monster, b the far edge.
+## The narrow start grows out of the monster and the arrowhead tip is the farthest point the hit reaches.
+## The middle repeats a tile twice as long as the lane is wide; the colour fills in from a to b as the wind-up runs.
+func tg_lane(a: Pt, b: Pt, half: float, c: float) -> void:
+	var d := span(a, b)
+	if d < 1:
+		return
+	if not tg_look:
+		tg_look = ShaderMaterial.new()
+		tg_look.shader = load("res://shaders/telegraph.gdshader")
+	var red := c >= 1
+	var cell := 8 + mini(5, floori((c - 1) * 6)) if red else posmod(floori(time * 24), 8)
+	var q := 2.0 if red else c
+	var wide := 2 * half
+	# A short lane squeezes both ends alike and has no middle.
+	var k := minf(1, d / (1.75 * wide))
+	var near := wide * k
+	var far := .75 * wide * k
+	var tile := 2 * wide
+	pen.save()
+	pen.translate(a.x, a.y)
+	pen.rotate(atan2(b.y - a.y, b.x - a.x))
+	pen.shader(tg_look.get_rid())
+	_tg_strip("lane_start", cell, [0.0, near], 0, near, d, half, q, false)
+	if d - far > near:
+		var cuts: Array = [near, d - far, near + .25 * wide, d - far - .25 * wide, (near + d - far) / 2]
+		var x := near + tile
+		while x < d - far:
+			cuts.append(x)
+			x += tile
+		cuts = cuts.filter(func(v: float) -> bool: return v >= near and v <= d - far)
+		cuts.sort()
+		_tg_strip("lane", cell, cuts, near, tile, d, half, q, true)
+	_tg_strip("lane_end", cell, [d - far, d], d - far, far, d, half, q, false)
+	pen.shader(RID())
+	pen.restore()
+
+
+## One piece of a lane as quads between the cuts. The piece's art starts again every `length` from `from`,
+## bottom of the cell at the near end, top at the far end. Arrows on a middle tile fade where the tiles are cut.
+func _tg_strip(id: String, cell: int, cuts: Array, from: float, length: float, d: float, half: float, q: float, cut: bool) -> void:
+	var sheet := tg_sheet(id)
+	var size := Vector2(sheet.get_width(), sheet.get_height())
+	var box := tg_part(id, cell)
+	var points := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
+	var o: Dictionary = TG[id]
+	var fade: float = .25 * 2 * half
+	for i in cuts.size() - 1:
+		var x0: float = cuts[i]
+		var x1: float = cuts[i + 1]
+		if x1 - x0 < .01:
+			continue
+		var n := floorf(((x0 + x1) / 2 - from) / length)
+		for x: float in [x0, x1, x1, x0]:
+			var side := -half if points.size() % 4 < 2 else half
+			var v: float = box.position.y + o.h * (1 - (x - from - n * length) / length)
+			var u: float = box.position.x + (0.0 if side < 0 else float(o.w))
+			points.append(Vector2(x, side))
+			uvs.append(Vector2(u, v) / size)
+			var show := clampf(minf(x - cuts[0], cuts[cuts.size() - 1] - x) / fade, 0, 1) if cut else 1.0
+			colors.append(Color(x / d, q, show, pen.alpha))
+	if points.size():
+		pen.quads(points, uvs, colors, sheet)
+
+
+## The second delivery (slam, ring, link) comes with a light sheet. It gets the map cartoon light, which has no outline.
+func _tg_lit(id: String) -> void:
+	toon("vfx/telegraph/" + id)
+
+
+## The slam's snap is 8 cells long; only its last 6 are red, so it turns red for the last 0.25 s like the rest.
+const TG_SLAM_SNAP := 8 / 24.0
+
+
+## The king's slam: hits within r of x, y when t, counting down from whole, runs out. Then it is gone.
+func tg_slam(x: float, y: float, r: float, t: float, whole: float) -> void:
+	t = maxf(0, t)
+	var snap := minf(TG_SLAM_SNAP, whole)
+	var cell := clampi(floori((whole - t) / maxf(.001, whole - snap) * 12), 0, 11) if t > snap \
+		else 12 + clampi(floori((snap - t) / maxf(.001, snap) * 8), 0, 7)
+	_tg_lit("slam")
+	pen.part(tg_sheet("slam"), tg_part("slam", cell), x - r, y - r, 2 * r, 2 * r)
+	pen.shader(RID())
+
+
+## How far out the ring art reaches in its widest cell, and where its line runs in its brightest cell (cell 6).
+const TG_RING_OUT := 252.0 / 256
+const TG_RING_MID := 220.5 / 256
+
+
+## A range: the ring pulses outwards and its widest cell ends exactly at r.
+func tg_ring(x: float, y: float, r: float) -> void:
+	_tg_ring_cell(x, y, r / TG_RING_OUT, posmod(floori(time * 24), 12))
+
+
+## A shock wave at radius r: one bright cell with its line on r, so the moving wave is drawn where it hurts.
+func tg_wave(x: float, y: float, r: float) -> void:
+	_tg_ring_cell(x, y, r / TG_RING_MID, 6)
+
+
+func _tg_ring_cell(x: float, y: float, half: float, cell: int) -> void:
+	_tg_lit("ring")
+	pen.part(tg_sheet("ring"), tg_part("ring", cell), x - half, y - half, 2 * half, 2 * half)
+	pen.shader(RID())
+
+
+## A run of beads from a to b: 32 px a link, flowing towards b, the last link cut to what is left.
+func tg_link(a: Pt, b: Pt) -> void:
+	var d := span(a, b)
+	if d < 1:
+		return
+	var o: Dictionary = TG.link
+	var h: float = o.h
+	var box := tg_part("link", posmod(floori(time * 24), 8))
+	var sheet := tg_sheet("link")
+	_tg_lit("link")
+	pen.save()
+	pen.translate(a.x, a.y)
+	pen.rotate(atan2(b.y - a.y, b.x - a.x) + PI / 2)
+	var at := 0.0
+	while at < d:
+		var k := minf(32, d - at) / 32
+		pen.part(sheet, Rect2(box.position.x, box.position.y + h * (1 - k), box.size.x, h * k), -16, -at - 32 * k, 32, 32 * k)
+		at += 32
+	pen.restore()
+	pen.shader(RID())
 
 
 func _warnings(e: Foe) -> void:
@@ -537,18 +763,14 @@ func _warnings(e: Foe) -> void:
 				pen.alpha = .9 - .25 * j
 				pen.poly([-6, -5, 0, 4, 6, -5, 0, -1], col)
 				pen.restore()
+	if _plan_warning(e):
+		return
 	if MELEE[k]:
 		if not e.swing:
 			return
-		var far: float = MELEE[k]
-		pen.sector(e.x, e.y, far, e.angle - PI / 3, e.angle + PI / 3, "#ff603638")
-		var edge := PackedVector2Array([Vector2(e.x, e.y)])
-		for i in 13:
-			edge.append(Vector2(e.x, e.y) + Vector2.from_angle(e.angle - PI / 3 + PI * 2 / 3 * i / 12) * far)
-		pen.stroke(edge, RED, 2, true)
-		pen.sector(e.x, e.y, far * windup(e), e.angle - PI / 3, e.angle + PI / 3, "#ff4a2e66")
+		tg_fan(e.x, e.y, MELEE[k], e.angle, tg_clock(e))
 		if k == 3:
-			pen.ring(e.x, e.y, QUAKE_REACH, "#ffb45a90", 2)
+			tg_ring(e.x, e.y, QUAKE_REACH + QUAKE_BAND)
 		return
 	if e.guard or not q and not e.rounds and not e.rush:
 		return
@@ -557,19 +779,158 @@ func _warnings(e: Foe) -> void:
 			return
 		var r := 58.0 if k == 8 else 82.0
 		for o: Pt in [q, e.echo] if e.echo else [q]:
-			pen.ring(o.x, o.y, r, col + "30")
-			pen.ring(o.x, o.y, r, "#36192780", 4)
-			pen.ring(o.x, o.y, r, col, 2)
-			pen.ring(o.x, o.y, maxf(1, r * e.t / .9), col, 1.5)
-			pen.line(o.x - 7, o.y, o.x + 7, o.y, col, 2)
-			pen.line(o.x, o.y - 7, o.x, o.y + 7, col, 2)
-		_arrow_lane(e, q, 8, "#ff987c")
+			tg_circle(o.x, o.y, r, tg_clock(e))
+		# The hop itself does no harm: a thin lane only shows where it comes down.
+		tg_lane(e, q, 8, tg_clock(e))
 	elif k == 5:
-		_arrow_lane(e, q if q else Pt.new(e.x + e.rush.dx * e.rush.left, e.y + e.rush.dy * e.rush.left), e.r + 13, "#ff9078", true)
+		var u: Aim = q if q else e.rush
+		var h := e.r + 13
+		tg_lane(Pt.new(e.x - u.dx * h, e.y - u.dy * h), Pt.new(e.x + u.dx * (u.left + h), e.y + u.dy * (u.left + h)), h, tg_clock(null if e.rush else e))
 	else:
 		var n := 2 if k == 4 else 1 if e.mini else 0
 		for j in range(-n, n + 1):
 			_shot_lane(e, e.angle + j * .27, 210)
+
+
+## Warnings for the boss moves and the tin can. Every shape is one the warning brief can map to:
+## circle, 120 degree fan, lane or ring. Floor traps draw themselves in _draw_hazards.
+func _plan_warning(e: Foe) -> bool:
+	if e.guard and (e.aim or e.rush):
+		var u: Aim = e.rush if e.rush else e.aim
+		var h := e.r + 13
+		tg_lane(Pt.new(e.x - u.dx * h, e.y - u.dy * h), Pt.new(e.x + u.dx * (u.left + h), e.y + u.dy * (u.left + h)), h, tg_clock(null if e.rush else e))
+		return true
+	if e.type == 14 and e.aim:
+		# The lid flies out its reach and then turns for home.
+		var u: Aim = e.aim
+		tg_lane(Pt.new(e.x - u.dx * TG_SHOT, e.y - u.dy * TG_SHOT), Pt.new(e.x + u.dx * (u.left + TG_SHOT), e.y + u.dy * (u.left + TG_SHOT)), TG_SHOT, tg_clock(e))
+		_arrow_lane(e.aim, e, 6, "#9fc4f0", false, null, true)
+		return true
+	if e.type == 7 and e.mini:
+		return true
+	if e.type == 4 and not e.guard and e.aim and (e.plan == "spit" or e.plan == "ring"):
+		return true
+	if e.type == 9 and e.mini and e.aim:
+		if e.plan == "fan":
+			tg_fan(e.x, e.y, 230, e.angle, tg_clock(e))
+			return true
+		if e.plan == "whirl":
+			for j in 12:
+				_shot_lane(e, e.angle + TAU * j / 12, 148)
+			return true
+		return e.plan == "row"
+	return false
+
+
+## Boss marks and laid track on the floor. A mark fills as its time runs out, then goes off.
+func _draw_hazards() -> void:
+	for o in tracks:
+		pen.save()
+		# Track and embers shrink away in their own last cells, so they never fade out.
+		pen.alpha = .5 if o.arm > 0 and not o.ember else 1.0
+		if o.ember:
+			# Embers catch half a second after they fall (combat.gd _embers), then burn within w of the spot.
+			if o.arm > 0:
+				tg_circle(o.x + 1, o.y, o.w, tg_count(o.arm, .5))
+			_ember_heap(o)
+		else:
+			_track(o)
+		pen.restore()
+	for o in traps:
+		if o.kind == "lane":
+			_card_row(o)
+			continue
+		tg_circle(o.x, o.y, o.r, tg_count(o.t, o.span))
+		if o.kind == "spit" and o.t < SPIT_FLIGHT:
+			_spit_flight(o)
+
+
+## Where the last cells of a laid hazard start: they play out as its time runs down to nothing.
+const HAZARD_END := 6 / 24.0
+
+
+## The cell a laid track or ember heap shows: burning round and round, then six cells dying down at the end.
+func _burn_cell(id: String, o: Track, phase: float) -> int:
+	if o.t < HAZARD_END:
+		return mini(13, 8 + floori((HAZARD_END - o.t) * 24))
+	return extra_cell(id, time + phase, 0, 7, true)
+
+
+## The orange crown's embers: one heap in the middle and six round it reach w, where they burn. While they catch,
+## the dying-down cells play backwards, so the coals light up.
+func _ember_heap(o: Track) -> void:
+	var heaps := []
+	for j in 7:
+		var a := TAU * j / 6.0 + .3
+		var r := 0.0 if j == 6 else o.w - 17
+		heaps.append([o.x + cos(a) * r, o.y + sin(a) * r, j])
+	heaps.sort_custom(func(p: Array, q: Array) -> bool: return p[1] < q[1])
+	var catching := 13 - mini(5, floori((.5 - o.arm) / .5 * 6))
+	# One shadow under the whole heap, as small as the coals are in the dying-down cells.
+	var f := catching if o.arm > 0 else _burn_cell("ember", o, 0)
+	ground_shadow(o.x, o.y + 4, (o.w - 3) * clampf((13 - f) / 5.0, 0, 1))
+	for h in heaps:
+		extra("ember", catching if o.arm > 0 else _burn_cell("ember", o, h[2] * .13), h[0], h[1])
+
+
+## The big train's track, red-hot toy rails that hurt within w of the laid stretch (art.gd track_art).
+func _track(o: Track) -> void:
+	if hypot(o.bx - o.x, o.by - o.y) < 2:
+		return
+	track_art(o.x, o.y, o.bx, o.by, _burn_cell("track", o, 0))
+
+
+## The card king's row: a lane of cards standing on the floor that fills, then pops. It hurts within r of the
+## stretch between its ends, so the lane reaches r past each end. The cards spring up one after another down the
+## row, then wobble; effects.gd "cards" bursts them when the row goes off.
+func _card_row(o: Trap) -> void:
+	var d := maxf(1, hypot(o.bx - o.x, o.by - o.y))
+	var ux := (o.bx - o.x) / d
+	var uy := (o.by - o.y) / d
+	tg_lane(Pt.new(o.x - ux * o.r, o.y - uy * o.r), Pt.new(o.bx + ux * o.r, o.by + uy * o.r), o.r, tg_count(o.t, o.span))
+	var n := maxi(2, roundi(d / 46))
+	var cards := []
+	for j in n + 1:
+		cards.append([o.x + (o.bx - o.x) * j / n, o.y + (o.by - o.y) * j / n, j])
+	cards.sort_custom(func(p: Array, q: Array) -> bool: return p[1] < q[1])
+	for c in cards:
+		var age: float = o.span - o.t - c[2] * .04
+		var f := extra_cell("card_stand", age, 0, 5, false) if age < 6 / 16.0 else extra_cell("card_stand", age - 6 / 16.0, 6, 13, true)
+		ground_shadow(c[0], c[1], 12)
+		extra("card_stand", f, c[0], c[1])
+
+
+## How long a spat teeth is in the air before it lands on its mark.
+const SPIT_FLIGHT := .35
+
+
+## A spat teeth arcs from the toy box onto its mark, a trail of little clouds behind it turned along its flight.
+## effects.gd "spit_land" puffs where it lands. With no box left it drops straight in.
+func _spit_flight(o: Trap) -> void:
+	var from := Pt.new(o.x, o.y - 150)
+	var lift := 0.0
+	for e in foes:
+		if e.type == 4 and not e.guard and e.h > 0:
+			from = Pt.new(e.x, e.y - e.r * .5)
+			lift = 70.0
+			break
+	var s := 1 - o.t / SPIT_FLIGHT
+	var gx := lerpf(from.x, o.x, s)
+	var gy := lerpf(from.y, o.y, s)
+	var up := 4 * lift * s * (1 - s)
+	var vx := o.x - from.x
+	var vy := o.y - from.y - 4 * lift * (1 - 2 * s)
+	ground_shadow(gx, gy + 15, 26, up)
+	# The trail starts just behind the body, so its biggest cloud shows.
+	var a := atan2(vy, vx)
+	extra("spit_trail", extra_cell("spit_trail", time, 0, 7, true), gx - cos(a) * 9, gy - up - sin(a) * 9, a)
+	mob("teeth", 0, gx, gy - up + 15, 19)
+
+
+## The tin can's lid spins as it flies.
+func _lid(o: Shot) -> void:
+	ground_shadow(o.x + 2, o.y + 16, 11, 16)
+	extra("tin_lid", extra_cell("tin_lid", time, 0, 7, true), o.x, o.y)
 
 
 func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
@@ -586,14 +947,24 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 	if hit:
 		pen.glow(e.x, e.y, e.r * 2.2, "#ffdc7aaa")
 	# Who is an enemy shows on the ground, not on the toy.
+	# The toy casts a soft shadow away from the sun, under the red ring.
+	ground_shadow(e.x + e.r * .3, e.y + e.r * .95, e.r * 1.75)
 	pen.oval(e.x, e.y + e.r * .84, e.r * 1.3, e.r * .62, "#e8433a")
 	pen.oval(e.x, e.y + e.r * .84, e.r * 1.3 - 3, e.r * .62 - 2.4, "#7a2233b0")
 	var recoil := maxf(0, e.blink / .13)
 	pen.save()
 	if recoil:
-		pen.translate(e.x, e.y)
-		pen.scale(1 + .22 * recoil, 1 - .19 * recoil)
-		pen.translate(-e.x + (e.kick.x if e.kick else 0.0) * 10 * recoil, -e.y + (e.kick.y if e.kick else 0.0) * 10 * recoil)
+		# Knocked back along the blow and squashed flat against it, then it springs back.
+		var kx: float = e.kick.x if e.kick else 0.0
+		var ky: float = e.kick.y if e.kick else -1.0
+		var push := 16 * pow(recoil, .6) * (.55 if e.r >= 30 else 1.0)
+		var ka := atan2(ky, kx)
+		var flat := (.3 if e.r < 30 else .18) * recoil
+		pen.translate(e.x + kx * push, e.y + ky * push)
+		pen.rotate(ka)
+		pen.scale(1 - flat, 1 + flat * .8)
+		pen.rotate(-ka)
+		pen.translate(-e.x, -e.y)
 	if e.stride and e.dazed <= 0 and not e.aim and not e.rush and not e.rounds and e.t > (.9 if e.type >= 5 else .58):
 		pen.translate(0, -1.8 * absf(sin(9 * e.stride)))
 	cast_art(e)
@@ -640,15 +1011,9 @@ func _draw_enemy(e: Foe, route: Array[Seg]) -> void:
 		pen.poly([e.x - 5, h - 5, e.x + 5, h - 5, e.x, h + 3], GOLD)
 
 
-## The ring closes on the spot the king will slam. A filled disc grows inside it.
+## The spot the king will slam fills, then turns red and is gone when he lands.
 func _slam_mark(q: Timed) -> void:
-	var k := clampf(1 - q.t / SLAM_TIME, 0, 1)
-	pen.ring(q.x, q.y, SLAM_R, "#ff9a3c30")
-	pen.ring(q.x, q.y, SLAM_R, "#36192780", 4)
-	pen.ring(q.x, q.y, SLAM_R, "#ffb347", 2.5)
-	pen.ring(q.x, q.y, maxf(1, SLAM_R * k), "#ffb34755")
-	pen.ring(q.x, q.y, maxf(1, SLAM_R * k), "#ffd27a", 1.5)
-	pen.text("!", q.x, q.y - 2, 24, GOLD)
+	tg_slam(q.x, q.y, SLAM_R, q.t, SLAM_TIME)
 
 
 ## While dizzy the king's shield lies on the ground beside him.
@@ -656,7 +1021,7 @@ func _dropped_shield(e: Foe) -> void:
 	var keep_alpha := pen.alpha
 	pen.alpha = keep_alpha * .55
 	var side := posmod(roundi(e.angle / TAU * SHIELD_TURNS), SHIELD_TURNS)
-	mob("king_shield", side, e.x + 52 * cos(e.angle), e.y + 52 * sin(e.angle) * .72 + 22, e.r)
+	mob("king_giant_shield", side, e.x + 52 * cos(e.angle), e.y + 52 * sin(e.angle) * .72 + 22, e.r)
 	pen.alpha = keep_alpha
 
 
@@ -675,8 +1040,9 @@ func _draw_gems() -> void:
 		var u := (1 - t) ** 2
 		var x := g.x + (g.ox - g.x) * u
 		var y := g.y + (g.oy - g.y) * u
-		pen.ring(x, y + 5, 4, "#13312170")
-		shard(g, x, y - 4 * t * (1 - t) * g.lift, 1 - .42 * u)
+		var lift := 4 * t * (1 - t) * g.lift
+		ground_shadow(x, y + 8, 8 * (1 - .42 * u), lift)
+		shard(g, x, y - lift, 1 - .42 * u)
 	for o in pulls:
 		var t := clampf((time - o.start) / o.span, 0, 1)
 		shard(o.g, o.g.x + (p.x - o.g.x) * t * t, o.g.y + (p.y - o.g.y) * t * t - 14 * sin(t * PI), 1 - .78 * t * t)
@@ -692,17 +1058,19 @@ func _draw_items(route: Array[Seg]) -> void:
 		var u := (1 - t) ** 2
 		var x := o.x + (o.ox - o.x) * u
 		var y := o.y + (o.oy - o.y) * u
-		var h := 4 * t * (1 - t) * 22 + (0.0 if t < 1 else 1.6 + 1.6 * sin(time * 3.2 + o.x))
+		# The hop when it drops; the toy bobs by itself after that.
+		var h := 4 * t * (1 - t) * 22
+		var cell := (int(time * 8) + int(o.x)) % 8
 		pen.glow(x, y, 26, "#ff647e66" if o.value else "#73caff66")
-		pen.ring(x, y + 12, 8, "#13213170")
+		ground_shadow(x, y + 15, 14, h + 6)
 		if usable(o) and _targeted(o, route):
 			pen.ring(x, y - 1, 21, WHITE, 2)
 		# A boss leaves a pair of hearts, worth two.
 		if o.value == 2:
-			put("heart", x + 8, y - 5 - h, 14)
-			put("heart", x - 4, y + 1 - h, 18)
+			prop("heart", (cell + 3) % 8, x + 8, y + 6 - h, .8)
+			prop("heart", cell, x - 4, y + 13 - h)
 		else:
-			put("heart" if o.value else "magnet", x, y - h, 18)
+			prop("heart" if o.value else "magnet", cell, x, y + 12 - h)
 
 
 func _item_preview(route: Array[Seg]) -> void:
@@ -715,11 +1083,9 @@ func _item_preview(route: Array[Seg]) -> void:
 
 func _draw_quakes() -> void:
 	for q in quakes:
-		var k := q.t / QUAKE_REACH
 		pen.save()
-		pen.alpha = 1 - k * .6
-		pen.ring(q.x, q.y, q.t, "#ffb45a", 6 - 3 * k)
-		pen.ring(q.x, q.y, q.t - 7, "#fff0c8", 2)
+		pen.alpha = 1 - q.t / QUAKE_REACH * .6
+		tg_wave(q.x, q.y, q.t)
 		pen.restore()
 
 
@@ -740,6 +1106,11 @@ func _draw_shots() -> void:
 			pen.line(o.x, o.y, o.x - o.vx * .04, o.y - o.vy * .04, "#85b7ff" if o.magic else GOLD, 6)
 			pen.ring(o.x, o.y, 6, WHITE)
 			continue
+		if o.owner and o.owner.type == 14:
+			_lid(o)
+			continue
+		# Shots fly a little above the floor, so their shadow lies under and behind them.
+		ground_shadow(o.x + 3, o.y + 20, 10, 18)
 		vfx(_shot_look(o), o.x, o.y + 6, time, atan2(o.vy, o.vx), 1.15)
 
 
@@ -832,7 +1203,9 @@ func _fight(guide: Array[Seg]) -> void:
 	# The camera moves the whole field. A still copy underneath hides the seam at the edges.
 	var cam := not drag and (shake > 0 or zoom > .001 or absf(punch_x) + absf(punch_y) > .05)
 	var close := _finale_zoom()
-	if cam or close:
+	# The hit feel push has its own switch, so the shared shake keeps drawing its random numbers exactly as before.
+	var feel := not drag and (absf(feel_x) + absf(feel_y) > .1 or feel_zoom > .001)
+	if cam or close or feel:
 		draw_map(field)
 	pen.save()
 	if close:
@@ -845,6 +1218,10 @@ func _fight(guide: Array[Seg]) -> void:
 		pen.translate(-p.x, -p.y)
 		var sx: float = (rnd.call() - .5) * shake
 		pen.translate(sx + punch_x, (rnd.call() - .5) * shake + punch_y)
+	if feel:
+		pen.translate(p.x, p.y)
+		pen.scale(1 + feel_zoom, 1 + feel_zoom)
+		pen.translate(-p.x + feel_x, -p.y + feel_y)
 	board_floor()
 	if drag:
 		_dim_for_aim()
@@ -867,23 +1244,24 @@ func _fight(guide: Array[Seg]) -> void:
 	rush_art(col)
 	_draw_pools()
 	_draw_quakes()
+	_draw_hazards()
 	for e in foes:
 		if e.leap:
 			warp_mark(e)
 		if e.type != 2:
 			_warnings(e)
 	pen.restore()
+	# Where an enemy is about to come out: a toy lid that widens from 40 px, then pops open.
 	for o in portals:
-		var r := 18 + o.t * 23
-		pen.ring(o.x, o.y, r, "#ff997544")
-		pen.ring(o.x, o.y, r, RED, 2)
-		pen.text("!", o.x, o.y, 22, GOLD)
+		var k := clampf(1 - o.t / .58, 0, 1)
+		var size := lerpf(1, 2.25 if o.type == 4 or o.mini else 1.6, k * (2 - k))
+		prop("spawn", int(time * 8) % 8 if o.t > .25 else 8 + mini(7, int((.25 - o.t) * 32)), o.x, o.y + 4, size)
 	_draw_gems()
 	_draw_items(route)
 	for i in 26:
 		pen.ring(28 + 73 * i % 360, 120 + fmod(i * 177 + time * 9, 564), 1 + i % 2 * .6, "#d4ffad55")
 	for e in foes:
-		if (e.type == 2 or e.guard) and e.t < .58:
+		if (e.type == 2 or e.guard and e.plan != "charge" and not e.rush) and e.t < .58:
 			var fan := (10 if e.h <= e.full / 2.0 else 7) if e.guard else 3
 			for i in fan:
 				_shot_lane(e, (e.fan if e.fan_set else e.angle) + TAU * i / fan if e.guard else e.angle + (i - (fan - 1) / 2.0) * .29, 148)
@@ -902,31 +1280,72 @@ func _fight(guide: Array[Seg]) -> void:
 		_sling()
 	if hp > 0:
 		_dash_ring()
-	for e in foes:
-		_draw_enemy(e, route)
+	# Toys, the hero and the pillars stand in depth order: whatever is further up the screen is behind.
+	var stand: Array = []
+	stand.append_array(foes)
+	for r in rocks:
+		if r.hw and not r.barrier:
+			stand.append(r)
+	if hp > 0:
+		stand.append(p)
+	stand.sort_custom(func(a: Pt, b: Pt) -> bool: return a.y < b.y)
+	if aim and first:
+		_reticle(aim.x, aim.y, GOLD)
+	for o: Pt in stand:
+		if o is Foe:
+			_draw_enemy(o, route)
+		elif o is Rock:
+			pillar_art(o)
+		else:
+			_draw_hero(aim, col)
 	for e in foes:
 		if e.aim and (e.type == 7 or e.type == 8 or e.type == 4 and e.bomb):
 			lob_art(e)
 			if e.echo:
 				lob_art(e, e.echo)
 	corpse_art()
-	if aim and first:
-		_reticle(aim.x, aim.y, GOLD)
-	if hp > 0:
-		_draw_hero(aim, col)
 	bump_art()
 	act_art()
 	_draw_fx()
-	if dash and dash.contacts:
-		var x := clampf(p.x, 58, 362)
-		var y := p.y + (1 if p.y < 199 else -1) * (dash_radius() + (38 if hp_time > 0 or hp == 1 else 20))
-		panel_box(x - 35, y - 14, 70, 28, 9, "#11291ef5")
-		pen.text("%d HIT" % dash.contacts, x, y, 16, GOLD if dash.contacts > 1 else CREAM)
+	if dash and dash.contacts >= 2:
+		_hit_count(dash.contacts)
 	pen.restore()
+	if feel_edge > 0 and not drag:
+		# Five or more knocked out in one dash: a warm light runs down both edges.
+		var glow := Color("#ffd166", .62 * feel_edge * feel_edge)
+		pen.side_fade(0, 92, 60, 728, glow, Color(glow, 0))
+		pen.side_fade(W - 60, 92, 60, 728, Color(glow, 0), glow)
+		pen.fade_rect(0, 92, W, 46, glow, Color(glow, 0))
 	if hp > 0 or flash > 0:
 		var last := .3 + .13 * sin(ui_time * 5) if hp == 1 else 0.0
 		vignette(maxf(maxf(last, rage_glow()), pow(clampf(flash / HURT_TIME, 0, 1), .7)) * (.4 if drag else 1.0))
 	_hud(route)
+
+
+## From the second hit of a dash, a chunky outlined count beside the hero, off the dash line.
+## It jumps on every new hit and warms up as the count climbs.
+func _hit_count(n: int) -> void:
+	var side := 1 if p.x < 210 else -1
+	var x := clampf(p.x + side * 56, 56, 364)
+	var y := clampf(p.y - 26, 130, 680)
+	var beat := maxf(0, 1 - (ui_time - hit_beat) / .16)
+	var s := (1 + .06 * mini(n - 2, 8)) * (1 + .55 * beat * beat)
+	var col: String = "#ff7f9c" if n >= 5 else "#ffb23d" if n >= 3 else GOLD
+	pen.save()
+	pen.translate(x, y)
+	pen.scale(s, s)
+	pen.rotate(-.08 * side + .14 * beat * (1 if n % 2 else -1))
+	for part in [[str(n), -1.0, 27.0, "right"], ["연타", 1.0, 15.0, "left"]]:
+		var at: float = part[1]
+		var big: float = part[2]
+		var y0 := 0.0 if big > 20 else 3.0
+		# A brown outline and a drop shadow, like a sticker on a toy box.
+		pen.text(part[0], at, y0 + 3, big, "#4a2418", part[3])
+		for k in 8:
+			var u := Vector2.from_angle(k * PI / 4) * 2.4
+			pen.text(part[0], at + u.x, y0 + u.y, big, "#4a2418", part[3])
+		pen.text(part[0], at, y0, big, col if big > 20 else CREAM, part[3])
+	pen.restore()
 
 
 ## Score and gold puff up for a moment when they grow.
@@ -988,14 +1407,11 @@ func _hud(route: Array[Seg]) -> void:
 	pen.scale(.46 * coin, .46 * coin)
 	icon("gold", 0, 0, GOLD)
 	pen.restore()
-	down(360, 5, 59, 57)
-	if ui_skin == "toy":
-		kit_panel("card", 364, 10, 48, 50, 16)
-	for x in [377, 388]:
-		pen.box(x, 21, 5, 20, 2, WHITE)
-	pen.restore()
-	if mode == "play" or mode == "rest":
-		button(360, 5, 59, 57, pause)
+	# Taps only count while the fight runs; menus drawn over it keep the button as a picture.
+	var before := buttons.size()
+	icon_button(364, 9, "pause", pause)
+	if mode != "play" and mode != "rest":
+		buttons.resize(before)
 	var full := pool_now().is_empty()
 	var part := 1.0 if full else clampf(xp / need(), 0, 1)
 	# The level sits in a round badge at the head of a thicker bar.

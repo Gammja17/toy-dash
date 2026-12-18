@@ -21,6 +21,7 @@ func _roll() -> float:
 
 func prepare(job: Dictionary) -> void:
 	_seed = int(job.get("seed", 7))
+	show_title = false
 	rnd = _roll
 	now_ms = func() -> float: return virtual
 	save_path = "user://test_save_%d.json" % OS.get_process_id()

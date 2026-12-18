@@ -39,6 +39,8 @@ func start(kit := {}) -> void:
 	gems = []
 	pools = []
 	quakes = []
+	traps = []
+	tracks = []
 	items = []
 	hp_time = 0
 	cap = 6 if power() == 5 else 5
@@ -64,6 +66,7 @@ func start(kit := {}) -> void:
 	elites_told = []
 	rerolls = REROLLS
 	earned = 0
+	run_dia = 0
 	run_time = 0
 	levels.fill(0)
 	perks = []
@@ -140,11 +143,12 @@ func next_wave() -> void:
 	mode = "play"
 	room += 1
 	wave_hurt = false
+	online.log_event("wave_reached", {"wave": room})
 	mission("wave", room, true)
 	# Each hero's first trip to wave 10 pays once.
 	if room == HERO_GOAL and hero_best[hero] < HERO_GOAL and not first and not run_kit.has("daily"):
 		pay(HERO_PRIZE)
-		note("%s 첫 웨이브 %d  +%d G" % [CAST[hero][0], HERO_GOAL, HERO_PRIZE])
+		note("%s 첫 웨이브 %d  +%d 코인" % [CAST[hero][0], HERO_GOAL, HERO_PRIZE])
 	items = items.filter(func(o: Item) -> bool: return o.wave + 1 >= room)
 	boss = boss_wave(room)
 	wave_from = clock
@@ -197,6 +201,7 @@ func next_wave() -> void:
 		if room >= 10:
 			summon(3)
 		summon(1)
+		_escort()
 		spawn_timer = 3.4
 	else:
 		for i in 3:
@@ -223,9 +228,10 @@ func _daily_goal() -> void:
 	daily_last_win = today.day
 	daily_paid = true
 	daily_wins += 1
+	online.log_event("daily_clear", {"day": today.day, "streak": daily_streak})
 	bank += prize
 	earned += prize
-	note("오늘의 도전 성공  +%d G" % prize, GOLD, "연속 %d일째" % daily_streak if daily_streak > 1 else "", 2.0)
+	note("오늘의 도전 성공  +%d 코인" % prize, GOLD, "연속 %d일째" % daily_streak if daily_streak > 1 else "", 2.0)
 	sample("handleCoins", .2)
 
 
@@ -235,6 +241,24 @@ func _portal(type: int, x: float, y: float, t: float, mini := false) -> void:
 	o.mini = mini
 	o.t = t
 	portals.append(o)
+
+
+## Later boss cycles bring company. The king from wave 15 walks in with two crowned teeth, and from wave 25
+## with the big train and one crown. The toy box from wave 20 brings the card king, and from wave 30 two crowns too.
+func _escort() -> void:
+	if room < 15:
+		return
+	if guard_wave(room):
+		if room >= KING_RING_FROM:
+			summon(5, true)
+		else:
+			summon(1, false, 1)
+		summon(1, false, 0)
+	elif room >= 20:
+		summon(9, true)
+		if room >= 30:
+			summon(1, false, 0)
+			summon(1, false, 2)
 
 
 func _special_spawn() -> int:
@@ -256,13 +280,16 @@ func _special_spawn() -> int:
 	return 0
 
 
-func summon(type := 0) -> void:
-	# From wave 26 a second big one walks in half way through ordinary waves.
-	var mini := not type and (room % 5 == 3 and spawn_left == spawn_count - 1 or room >= 26 and not boss and spawn_left * 2 == spawn_count)
+func summon(type := 0, big := false, crown := -1) -> void:
+	# From wave 26 a second big one walks in half way through ordinary waves. From 13 the mini boss brings a partner.
+	var second := not type and partner(room) > 0 and spawn_left == spawn_count - 2
+	var mini := big or not type and (room % 5 == 3 and spawn_left == spawn_count - 1 or room >= 26 and not boss and spawn_left * 2 == spawn_count) or second
 	if not type:
 		spawn_left -= 1
 		var n: float = rnd.call()
-		if mini:
+		if second:
+			type = partner(room)
+		elif mini:
 			type = 5 if room % 10 == 3 else 9
 		else:
 			if spawn_left == spawn_count - 1:
@@ -276,7 +303,7 @@ func summon(type := 0) -> void:
 	for j in 40:
 		var x: float = 60 + rnd.call() * 300
 		var q := Pt.new(x, 165 + rnd.call() * 455)
-		keep(q, 51 if type == 6 else 54 if type == 4 else 10)
+		keep(q, maxf(51 if type == 6 else 54 if type == 4 else 10, body_r(type, mini)))
 		var gap := span(q, p) * .55
 		for o in portals:
 			gap = minf(gap, span(o, q))
@@ -288,50 +315,57 @@ func summon(type := 0) -> void:
 		if gap > 104:
 			break
 	_portal(type, pos.x, pos.y, .78 if boss else .58, mini)
+	portals[-1].crown = crown
 
 
-func enemy(type: int, x: float, y: float, t: float, mini := false) -> void:
+func enemy(type: int, x: float, y: float, t: float, mini := false, plain := false) -> void:
 	var life: int = boss_life() if type == 4 else foe_life(type)
 	if mini:
 		life = big_life()
 	var e := Foe.new(x, y)
-	keep(e, 48 if type == 6 else 53 if type == 4 else 6)
+	keep(e, maxf(48 if type == 6 else 53 if type == 4 else 6, body_r(type, mini)))
 	e.type = type
 	e.mini = mini
 	e.t = t
 	e.guard = type == 4 and guard_wave(room)
 	e.h = life
 	e.full = life
-	e.r = 32.0 if type == 4 or mini else 19.0
+	e.r = body_r(type, mini)
 	e.cd = KINDS[type][2] * fury() if KINDS.has(type) else [0, 2, 2.4, 3, 1.7][type] * maxf(.56, 1 - room * .018 + maxi(0, 5 - room) * .105)
 	e.angle = atan2(p.y - e.y, p.x - e.x)
 	foes.append(e)
 	e.side = 1 if (foes.size() + room) % 2 else -1
-	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini:
+	if room >= ELITE_FROM and not first and type != 4 and type != 12 and not mini and not plain:
 		spawned += 1
 		var every := elite_every()
 		if spawned % every == 0:
-			e.elite = true
-			e.h *= 2
-			e.full *= 2
-			e.rank = (spawned / every) % 3
-			e.shell = e.rank == 2
-			e.born = clock
-			chime([1175, 1568], .07, .03)
-			# Veterans who have beaten plenty of elites know them already.
-			if life_elites < ELITE_TIPS_UNTIL and not elites_told.has(e.rank):
-				elites_told.append(e.rank)
-				note(ELITE_TIPS[e.rank][0], CROWN_INK[e.rank], ELITE_TIPS[e.rank][1], 2.2)
+			@warning_ignore("integer_division")
+			_crown_up(e, (spawned / every) % (5 if room >= ELITE_MORE else 3))
 	if type == 12:
 		var other := e.copy()
 		other.x = e.x - 99 if e.x > 210 else e.x + 99
 		other.t = t + .45
 		other.twin = e
-		keep(other, 7)
+		keep(other, body_pad(other, 7))
 		e.leader = true
 		e.twin = other
 		foes.append(other)
 		paired.append_array([e, other])
+
+
+## A crowned elite: twice the life and its rank's own trick. 3 splits in two when it falls, 4 leaves embers.
+func _crown_up(e: Foe, rank: int) -> void:
+	e.elite = true
+	e.h *= 2
+	e.full *= 2
+	e.rank = rank
+	e.shell = rank == 2
+	e.born = clock
+	chime([1175, 1568], .07, .03)
+	# Veterans who have beaten plenty of elites know them already.
+	if life_elites < ELITE_TIPS_UNTIL and not elites_told.has(rank):
+		elites_told.append(rank)
+		note(ELITE_TIPS[rank][0], CROWN_INK[rank], ELITE_TIPS[rank][1], 2.2)
 
 
 func spawns(dt: float) -> void:
@@ -354,9 +388,11 @@ func spawns(dt: float) -> void:
 			f.t = .01
 		if f.t > 0:
 			continue
-		arrival(f.type)
+		arrival(f.type if f.type < 14 else 6)
 		var had := foes.size()
-		enemy(f.type, f.x, f.y, 1.3 + rnd.call() * .8 + maxi(0, 5 - room) * .16, f.mini)
+		enemy(f.type, f.x, f.y, 1.3 + rnd.call() * .8 + maxi(0, 5 - room) * .16, f.mini, f.plain or f.crown >= 0)
+		if f.crown >= 0:
+			_crown_up(foes[had], f.crown)
 		for e: Foe in foes.slice(had):
 			e.enter = .22
 			sprite_effect(e.x, e.y + e.r * .6, 0, e.r * 4)
@@ -401,7 +437,7 @@ func _step_gold(e: Foe, dt: float, moving: bool) -> void:
 	if r > 1:
 		e.x += dt * (dx * go - dy * side) / r
 		e.y += dt * (dy * go + dx * side) / r
-	keep(e, 6)
+	keep(e, body_pad(e, 6))
 	e.angle = atan2(p.y - e.y, p.x - e.x)
 
 
@@ -409,6 +445,8 @@ func rest_now() -> void:
 	clear_barrier()
 	pools = []
 	quakes = []
+	traps = []
+	tracks = []
 	shots = []
 	portals = []
 	msg = {}
@@ -426,7 +464,7 @@ func rest_now() -> void:
 		add_score(CLEAN_SCORE * room)
 		var coins := clean_gold()
 		pay(coins)
-		note("무사 통과 %d연속  +%d G" % [clean_run, coins] if clean_run > 1 else "무사 통과  +%d G" % coins, ICE)
+		note("무사 통과 %d연속  +%d 코인" % [clean_run, coins] if clean_run > 1 else "무사 통과  +%d 코인" % coins, ICE)
 	elif not first:
 		clean_run = 0
 	fresh()
@@ -464,10 +502,12 @@ func mission(kind: String, n: int, top := false) -> void:
 			if not mission_paid.has(false):
 				bank += MISSION_ALL
 				earned += MISSION_ALL
-				note("오늘의 임무 모두 완료  +%d G" % (MISSION_GOLD + MISSION_ALL), GOLD, "%s %d" % [m[1], m[2]], 2.0)
+				dia += MISSION_DIA
+				run_dia += MISSION_DIA
+				note("오늘의 임무 모두 완료  +%d 코인" % (MISSION_GOLD + MISSION_ALL), GOLD, "%s %d  다이아 +%d" % [m[1], m[2], MISSION_DIA], 2.0)
 				chime([523, 659, 784, 1046, 1318], .07, .05)
 			else:
-				note("오늘의 임무 완료  +%d G" % MISSION_GOLD, GOLD, "%s %d" % [m[1], m[2]], 1.6)
+				note("오늘의 임무 완료  +%d 코인" % MISSION_GOLD, GOLD, "%s %d" % [m[1], m[2]], 1.6)
 				chime([659, 784, 1046], .06, .04)
 
 
@@ -590,7 +630,7 @@ func drop(e: Foe) -> void:
 	var roll: float = rnd.call()
 	var value := 2 if e.type == 4 else 1 if e.mini else 0 if roll < .03 else -1
 	if value >= 0:
-		_item(e, value, Pt.new(clampf(e.x + (-26 if e.x > 210 else 26), 35, 385), clampf(e.y, 130, 670)))
+		_item(e, value, keep(Pt.new(e.x + (-26 if e.x > 210 else 26), e.y), ITEM_PAD))
 	var total := 6 if e.type == 4 else 2 if e.type == 3 else 1
 	var count := mini(12, total * 4)
 	var angle: float = rnd.call() * TAU
@@ -600,7 +640,7 @@ func drop(e: Foe) -> void:
 			var a: float = angle + TAU * i / count + (rnd.call() - .5) * .34 + j * 2.4
 			var radius: float = 23 + rnd.call() * 32 + i % 2 * 13 + (13 if count == 12 else 0)
 			q = Gem.new(e.x + cos(a) * radius, e.y + sin(a) * radius)
-			keep(q, 9)
+			keep(q, GEM_PAD)
 			var clear := true
 			for g in range(maxi(0, gems.size() - 24), gems.size()):
 				if span(q, gems[g]) < 19:
@@ -647,7 +687,7 @@ func collect(a: Pt = null, d := 0.0) -> void:
 			impact(o.x, o.y, 3, "#73caff")
 	items = left
 	var kept: Array[Gem] = []
-	var radius := width() + 11
+	var radius := width() + GEM_REACH
 	for g in gems:
 		if not magnet and (time - g.at < g.span or (near(g, a, p, d) if a else span(p, g)) > radius):
 			kept.append(g)
@@ -792,7 +832,7 @@ func chest_gold() -> int:
 func open_reward(k: int) -> void:
 	if k == CHEST_GOLD or k == CHEST_LEVEL and pool_now().is_empty():
 		pay(chest_gold())
-		note("골드 주머니  +%d G" % chest_gold())
+		note("코인 주머니  +%d 코인" % chest_gold())
 	elif k == MERCH_HEART:
 		run_buys += 1
 		life_buys += 1
@@ -800,14 +840,14 @@ func open_reward(k: int) -> void:
 		cap += 1
 		hp = cap
 		hp_time = 2
-		note("큰 하트  ♥ %d / %d" % [hp, cap], "#ff8079", "-%d G" % MERCH_HEART_COST)
+		note("큰 하트  ♥ %d / %d" % [hp, cap], "#ff8079", "-%d 코인" % MERCH_HEART_COST)
 	elif k == MERCH_LEVEL:
 		run_buys += 1
 		life_buys += 1
 		bank -= MERCH_LEVEL_COST
 		rank += 2
 		stock += 2
-		note("강화 두 번", ICE, "-%d G" % MERCH_LEVEL_COST)
+		note("강화 두 번", ICE, "-%d 코인" % MERCH_LEVEL_COST)
 	elif k == CHEST_HEART:
 		if hp >= cap:
 			cap += 1
@@ -840,6 +880,7 @@ func take(k: int) -> void:
 	var last := slots()
 	var part := refill / delay()
 	levels[k] += 1
+	online.log_event("upgrade_pick", {"id": k, "level": levels[k]})
 	stock -= 1
 	if k == 18:
 		cap = maxi(2, cap - 1)
@@ -980,6 +1021,7 @@ func end_death() -> void:
 	mode = "revive" if not revived and bank >= revive_cost() else "lost"
 	if mode == "lost":
 		board_submit()
+		online.log_event("run_end", {"wave": room, "score": score, "time": roundi(run_time), "cause": demise.get("why", "그만하기"), "hero": hero})
 
 
 ## One paid second chance per run.
@@ -988,17 +1030,21 @@ func revive() -> void:
 		return
 	bank -= revive_cost()
 	revived = true
+	online.log_event("revive", {"wave": room, "cost": revive_cost()})
 	hp = 3
 	hp_time = 2
 	inv = 2.5
 	shots = []
 	pools = []
 	quakes = []
+	traps = []
+	tracks = []
 	shake = 0
 	flash = 0
 	for e in foes:
 		e.aim = null
 		e.rush = null
+		e.lay = null
 		e.rounds = 0
 		e.swing = false
 		e.volley = null
@@ -1017,6 +1063,7 @@ func give_up() -> void:
 	mode = "lost"
 	save()
 	board_submit()
+	online.log_event("run_end", {"wave": room, "score": score, "time": roundi(run_time), "cause": demise.get("why", "그만하기"), "hero": hero})
 
 
 func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
@@ -1052,6 +1099,8 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		_enrage(e)
 	elif e.type == 4 and not e.guard and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
 		_enrage_box(e)
+	elif e.mini and (e.type == 5 or e.type == 9) and room >= 8 and not e.rage and e.h > 0 and e.h <= e.full / 2.0:
+		_enrage_big(e)
 	var far := span(e, source)
 	if not far:
 		far = 1
@@ -1084,6 +1133,10 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		for o in foes:
 			if o != e and o.h > 0 and span(o, e) < 98:
 				harm(o, 2, e)
+	if e.elite and e.rank == 3:
+		_split_up(e)
+	if e.elite and e.rank == 4:
+		_embers(e)
 	var big := e.type == 4 or e.mini
 	var speed := 260.0 if big else 470.0 + 30 * mini(5, burst)
 	if corpses.size() < 8:
@@ -1110,6 +1163,7 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 	if e.type == 4:
 		life_bosses += 1
 		mission("bosses", 1)
+		boss_cleared()
 		buzz(180)
 	feats_check()
 	add_score(100 * room)
@@ -1127,10 +1181,10 @@ func harm(e: Foe, n: int, source: Pt, direct := false) -> void:
 		chime([784, 1047, 1319], .045, .035)
 	if e.gold:
 		pay(GOLD_PRIZE)
-		note("황금 딱딱이  +%d G" % GOLD_PRIZE)
+		note("황금 딱딱이  +%d 코인" % GOLD_PRIZE)
 		chime([988, 1318, 1568], .05, .03)
 	if power() == 1 and kills % 20 == 0:
-		_item(e, 1, keep(Pt.new(e.x, e.y), 16))
+		_item(e, 1, keep(Pt.new(e.x, e.y), ITEM_PAD))
 
 
 func bash(e: Foe, s: Seg) -> void:
@@ -1150,7 +1204,7 @@ func bash(e: Foe, s: Seg) -> void:
 		for i in 12:
 			q.x += cos(angle) * 7
 			q.y += sin(angle) * 7
-			keep(q, 8)
+			keep(q, body_pad(e, 8))
 			var other: Foe = null
 			for o in foes:
 				if o != e and o.h > 0 and span(o, q) < o.r + 14:
@@ -1311,6 +1365,42 @@ func _enrage(e: Foe) -> void:
 			summon(1)
 
 
+## The card king adds a whirl of twelve cards to its turns. The big train puffs a ring of steam each time it stops.
+func _enrage_big(e: Foe) -> void:
+	e.rage = true
+	rage_at = ui_time
+	note(("카드 킹이" if e.type == 9 else "큰 꼬마 기차가") + " 화났다!", RED)
+	sample("creature_roar_01", .16, 1.1)
+	shake = maxf(shake, 8)
+
+
+## A green crown falls apart into two plain ones of its kind.
+func _split_up(e: Foe) -> void:
+	var crowd := portals.size() + foes.filter(func(o: Foe) -> bool: return o.h > 0).size()
+	for side in [-1, 1]:
+		if crowd >= crowd_cap() + 2:
+			break
+		crowd += 1
+		var q := Pt.new(e.x + side * 30, e.y + 6)
+		keep(q, body_r(e.type, false))
+		_portal(e.type, q.x, q.y, .3)
+		portals[-1].plain = true
+	act("ring", e.x, e.y - e.r * .55, {"col": CROWN_INK[3], "r": e.r * 2.8})
+
+
+## An orange crown leaves embers where it fell. They catch after half a second and burn a little while.
+func _embers(e: Foe) -> void:
+	var o := Track.new(e.x - 1, e.y)
+	o.bx = e.x + 1
+	o.by = e.y
+	o.w = 38
+	o.arm = .5
+	o.t = 2.9
+	o.ember = true
+	o.why = "주황 왕관의 불씨"
+	tracks.append(o)
+
+
 ## The toy box spits out two teeth beside it, and from now on every bomb comes with a second one.
 func _enrage_box(e: Foe) -> void:
 	e.rage = true
@@ -1323,7 +1413,7 @@ func _enrage_box(e: Foe) -> void:
 		if crowd < 8:
 			crowd += 1
 			var q := Pt.new(e.x + side * 62, e.y + 44)
-			keep(q, 10)
+			keep(q, body_r(1, false))
 			_portal(1, q.x, q.y, .5)
 
 
@@ -1351,7 +1441,7 @@ func _step_slam(e: Foe, dt: float, moving: bool) -> void:
 			# No volley warning while he is dizzy.
 			e.t = maxf(e.t, .9)
 		return
-	if e.dazed > 0 or e.leap or e.warp or dash or e.h <= 0:
+	if e.dazed > 0 or e.leap or e.warp or dash or e.h <= 0 or e.aim or e.rush:
 		return
 	e.slam_wait -= dt
 	if e.slam_wait > 0:
@@ -1374,9 +1464,15 @@ func boss_next(e: Foe) -> Array:
 	if e.slam:
 		return ["내려찍기", 0.0]
 	if e.guard:
+		if e.rush:
+			return ["돌진", 0.0]
 		if e.rage and e.slam_wait < e.t:
 			return ["내려찍기", clampf(e.slam_wait / SLAM_EVERY, 0, 1)]
-		return ["탄환", clampf(e.t / maxf(e.cd, .9), 0, 1)]
+		return ["돌진" if e.plan == "charge" else "탄환", clampf(e.t / maxf(e.cd, .9), 0, 1)]
+	if e.plan == "spit":
+		return ["뱉기", clampf(e.t / 2.25, 0, 1)]
+	if e.plan == "ring":
+		return ["폭탄 고리", clampf(e.t / 2.25, 0, 1)]
 	if e.bomb:
 		return ["폭탄 둘" if e.rage else "폭탄", clampf(e.t / 2.25, 0, 1)]
 	return ["탄환", clampf(e.t / 2.25, 0, 1)]
@@ -1418,7 +1514,7 @@ func _patrol(e: Foe, dt: float) -> void:
 		dt *= FAST_ELITE
 	e.x += dt * (side if k == 12 else (dx * forward - dy * side) / r)
 	e.y += dt * (0.0 if k == 12 else (dy * forward + dx * side) / r)
-	keep(e, 53 if e.guard else 42 if k == 6 else 0)
+	keep(e, body_pad(e, 53 if e.guard else 42 if k == 6 else 0))
 	# A fast elite kicks up dust every few steps, so its speed reads at a glance.
 	if e.rank == 1 and floorf(clock * 5) != floorf((clock - raw) * 5) and hypot(e.x - x, e.y - y) > .2:
 		act("dust", e.x - (e.x - x) / hypot(e.x - x, e.y - y) * e.r * .6, e.y + e.r * .35)
@@ -1432,7 +1528,7 @@ func _patrol(e: Foe, dt: float) -> void:
 		var ox := twin.x
 		var oy := twin.y
 		twin.x = goal
-		keep(twin)
+		keep(twin, body_pad(twin))
 		if absf(twin.x - goal) + absf(twin.y - oy) > .00001:
 			twin.x = ox
 			twin.y = oy
@@ -1469,6 +1565,8 @@ func _step_warp(e: Foe, dt: float) -> void:
 		e.warp = false
 		e.turning = false
 		e.swing = false
+		e.aim = null
+		e.rush = null
 		warp_sound(false)
 		return
 	e.leap.t -= dt
@@ -1491,16 +1589,18 @@ func _step_warp(e: Foe, dt: float) -> void:
 		push(atan2(p.y - e.y, p.x - e.x) if span(p, e) > 1 else PI / 2, 620)
 
 
-func _aim_rush(e: Foe) -> void:
-	var dx := cos(e.angle)
-	var dy := sin(e.angle)
+func _aim_rush(e: Foe, a := NONE) -> void:
+	var dx := cos(e.angle if a == NONE else a)
+	var dy := sin(e.angle if a == NONE else a)
 	var far := minf(360, minf(INF if absf(dx) < .0001 else ((375 if dx > 0 else 45) - e.x) / dx, INF if absf(dy) < .0001 else ((658 if dy > 0 else 140) - e.y) / dy))
+	# It runs until its body meets a wall or a pillar, where the walk stops it.
+	var pad := body_pad(e)
 	for w in edges:
 		var dot := dx * w.nx + dy * w.ny
 		if dot < 0:
-			far = minf(far, maxf(0, inset(e, w) / -dot))
+			far = minf(far, maxf(0, (inset(e, w) - pad) / -dot))
 	for r in rocks:
-		var h := ray_rock(r, e, dx, dy)
+		var h := ray_rock(_rock(r.x, r.y, r.r + pad, r.hw, r.hh), e, dx, dy)
 		if h.size():
 			far = minf(far, h[0])
 	far = maxf(0, far)
@@ -1525,7 +1625,10 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 		var y := e.y + u.dy * d
 		e.x = x
 		e.y = y
-		keep(e)
+		keep(e, body_pad(e))
+		if e.lay:
+			e.lay.bx = e.x
+			e.lay.by = e.y
 		# It may have walked since it aimed, so a wall ends the charge early.
 		u.left = u.left - d if hypot(e.x - x, e.y - y) < 1 else 0.0
 		if floorf((u.left + d) / 22) != floorf(u.left / 22):
@@ -1534,18 +1637,24 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 			hurt(moving, foe_name(e) + "의 돌진", e)
 		if u.left <= 0:
 			e.rush = null
+			e.lay = null
 			e.struck = time - .2
 			e.t = e.cd
+			# On a track run the big train turns and goes again until its legs are used up.
+			if e.mini and e.plan == "loop":
+				e.legs -= 1
+				e.second = e.legs > 0
+				if e.second:
+					e.t = .62
+				else:
+					_train_rest(e)
 			# A big train, or a hurt one, runs twice and then stands dazed.
-			if e.mini or e.h * 2 <= e.full:
+			elif e.mini or e.h * 2 <= e.full:
 				e.second = not e.second
 				if e.second:
 					e.t = .9
 				else:
-					e.dazed = 1.5
-					e.t += e.dazed
-					shake = 6
-					sample("metal_01", .16, .72)
+					_train_rest(e)
 			impact(e.x, e.y, 1, KINDS[k][1])
 		return
 	if e.rounds:
@@ -1563,8 +1672,16 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 		e.aim = Aim.new(p.x, p.y)
 		cast_sound(e)
 		e.angle = atan2(p.y - e.y, p.x - e.x)
-		if k == 5:
+		if k == 5 and e.mini and e.plan == "loop" and e.second:
+			_turn_leg(e)
+		elif k == 5:
 			_aim_rush(e)
+		if k == 14:
+			_aim_rush(e)
+			e.aim.left = minf(e.aim.left, LID_REACH)
+			e.aim.x = e.x + e.aim.dx * e.aim.left
+			e.aim.y = e.y + e.aim.dy * e.aim.left
+		_plan_marks(e)
 		# The angry toy box drops a second bomb beside the first, so stepping sideways is not enough.
 		if k == 4 and e.bomb and e.rage:
 			var far := maxf(1, span(p, e))
@@ -1578,14 +1695,28 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 	var target := e.aim
 	e.aim = null
 	e.t = e.cd
-	_release(e, k == 5 or k == 7 or k == 8 or k == 4 and e.bomb)
-	if k >= 10:
+	_release(e, k == 5 or k == 7 or k == 8 or k == 4 and (e.bomb or e.plan == "ring"))
+	if k >= 10 and k < 14:
 		_shot(e, e.angle, 157, e)
+	if k == 14:
+		var lid := _shot(e, e.angle, LID_SPEED, e)
+		lid.back = maxf(1, target.left)
 	if k == 5:
 		e.rush = target
-	if k == 4 and not e.bomb:
+		e.heading = e.angle
+		if e.mini and e.plan == "loop":
+			e.lay = Track.new(e.x, e.y)
+			e.lay.bx = e.x
+			e.lay.by = e.y
+			e.lay.t = TRACK_LIFE
+			e.lay.w = TRACK_W
+			e.lay.why = "큰 꼬마 기차의 선로"
+			tracks.append(e.lay)
+	if k == 4 and (e.plan == "" or e.plan == "spread"):
 		_spread(e)
-	if k == 7 or k == 4 and e.bomb:
+	if k == 4 and e.plan == "ring":
+		e.warp = true
+	if k == 7 and not e.mini or k == 4 and e.bomb:
 		if span(p, target) <= 82:
 			hurt(moving, foe_name(e) + "의 폭발", target)
 		act("blast", target.x, target.y, {"r": 82.0, "col": "#a66bf0" if k == 4 else "#ff8a3c"})
@@ -1606,18 +1737,298 @@ func _special_step(e: Foe, dt: float, moving: bool) -> void:
 		pools.append(o)
 		act("splash", target.x, target.y)
 	if k == 4:
-		e.bomb = not e.bomb
+		_next_plan(e, BOX_PLANS)
 		e.t = 1.75 if e.h <= e.full / 2.0 else 2.25
 	if k == 9:
 		if e.mini:
-			_spread(e)
-			e.rounds = 1
-			e.t = .42
+			_card_king(e)
 		else:
 			_shot(e, e.angle, 305, e)
 			e.rounds = 4
 			e.t = .115
 	beep(230, 100, .14, .025)
+
+
+## The next move in a boss's turn. The last one of the list only comes once it is angry.
+func _next_plan(e: Foe, plans: Array) -> void:
+	e.turns += 1
+	e.plan = plans[e.turns % (plans.size() - (0 if e.rage else 1))]
+	e.bomb = e.plan == "bomb"
+
+
+## The card king turns through five cards in a row, a fan of seven over 120 degrees and a row of cards on the floor.
+## Angry, it adds a whirl of twelve.
+func _card_king(e: Foe) -> void:
+	if e.plan == "fan":
+		for j in 7:
+			_shot(e, e.angle + (j - 3) * PI / 9, 215, e)
+	elif e.plan == "whirl":
+		for j in 12:
+			_shot(e, e.angle + TAU * j / 12, 175, e)
+	elif e.plan != "row":
+		_spread(e)
+		e.rounds = 1
+		e.t = .42
+	_next_plan(e, CARD_PLANS)
+
+
+## The big train stands dazed after a run. Then it picks its next run; angry, it puffs a ring of steam first.
+func _train_rest(e: Foe) -> void:
+	e.dazed = 1.5
+	e.t += e.dazed
+	shake = 6
+	sample("metal_01", .16, .72)
+	if not e.mini:
+		return
+	e.second = false
+	e.turns += 1
+	e.plan = TRAIN_PLANS[e.turns % TRAIN_PLANS.size()] if room >= 10 else "rush"
+	e.legs = LOOP_LEGS + (1 if e.rage else 0)
+	if e.rage:
+		var q := Timed.new(e.x, e.y)
+		q.why = "큰 꼬마 기차의 증기"
+		quakes.append(q)
+		sample("spell_02", .14, .6)
+
+
+## The next leg of a track run turns a quarter towards the player, or the other way when a wall is too close.
+func _turn_leg(e: Foe) -> void:
+	var cross := cos(e.heading) * (p.y - e.y) - sin(e.heading) * (p.x - e.x)
+	var turn := PI / 2 if cross >= 0 else -PI / 2
+	e.angle = e.heading + turn
+	_aim_rush(e)
+	if e.aim.left < 70:
+		e.angle = e.heading - turn
+		_aim_rush(e)
+
+
+## Floor marks laid while a boss winds up, so each one shows for the whole wait before it goes off.
+func _plan_marks(e: Foe) -> void:
+	var far := maxf(1, span(p, e))
+	var dx := (p.x - e.x) / far
+	var dy := (p.y - e.y) / far
+	if e.type == 4 and not e.guard and e.plan == "spit":
+		# Three teeth land around the player. Each landing hurts, then stands up and fights.
+		for side in [0, -1, 1]:
+			var q := Pt.new(p.x - dy * 80 * side, p.y + dx * 80 * side)
+			keep(q, 20)
+			_trap("spit", q.x, q.y, SPIT_R, e.t + .35, "장난감 상자의 뱉기", "#c79bff")
+	elif e.type == 4 and not e.guard and e.plan == "ring":
+		# The box warps away and leaves six bombs in a ring where it stood.
+		for j in 6:
+			var a := TAU * j / 6 + .52
+			var q := Pt.new(e.x + cos(a) * 96, e.y + sin(a) * 96)
+			keep(q, 12)
+			_trap("pop", q.x, q.y, RING_R, e.t + .8, "장난감 상자의 폭탄 고리", "#a66bf0")
+	elif e.type == 9 and e.mini and e.plan == "row":
+		# A row of cards across the player's spot. Angry, a second row crosses it.
+		_row(p.x, p.y, -dy, dx)
+		if e.rage:
+			_row(p.x, p.y, dx, dy)
+	elif e.type == 7 and e.mini:
+		# The big frog hops three times: on the player, then on past.
+		for j in 3:
+			var q := Pt.new(p.x + dx * 92 * j, p.y + dy * 92 * j)
+			keep(q, 24)
+			var hop := _trap("pop", q.x, q.y, HOP_R, e.t + .42 * j, "큰 스프링 개구리의 착지", KINDS[7][1])
+			hop.friends = true
+
+
+func _row(x: float, y: float, dx: float, dy: float) -> void:
+	var a := Pt.new(x - dx * 140, y - dy * 140)
+	var b := Pt.new(x + dx * 140, y + dy * 140)
+	keep(a, 16)
+	keep(b, 16)
+	var o := _trap("lane", a.x, a.y, ROW_R, 1.35, "카드 킹의 카드 줄", KINDS[9][1])
+	o.bx = b.x
+	o.by = b.y
+
+
+func _trap(kind: String, x: float, y: float, r: float, t: float, why: String, col: String) -> Trap:
+	var o := Trap.new(x, y)
+	o.kind = kind
+	o.r = r
+	o.t = t
+	o.span = t
+	o.why = why
+	o.col = col
+	traps.append(o)
+	return o
+
+
+## The point of a stretch nearest to q.
+func _nearest(q: Pt, ax: float, ay: float, bx: float, by: float) -> Pt:
+	var d := (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
+	var h := 0.0 if d < 1 else clampf(((q.x - ax) * (bx - ax) + (q.y - ay) * (by - ay)) / d, 0, 1)
+	return Pt.new(ax + h * (bx - ax), ay + h * (by - ay))
+
+
+## Traps go off when their time is up. Track and embers hurt whoever stands on them.
+func _step_traps(dt: float, moving: bool) -> void:
+	var boom := false
+	for o in traps:
+		o.t -= dt
+		if o.t > 0:
+			continue
+		boom = true
+		var at := _nearest(p, o.x, o.y, o.bx, o.by) if o.kind == "lane" else Pt.new(o.x, o.y)
+		if span(p, at) <= o.r and hp > 0:
+			hurt(moving, o.why, at)
+		if o.kind == "lane":
+			var n := maxi(2, roundi(hypot(o.bx - o.x, o.by - o.y) / 46))
+			act("cards", o.x, o.y, {"a": atan2(o.by - o.y, o.bx - o.x), "r": hypot(o.bx - o.x, o.by - o.y), "n": n})
+			for j in n + 1:
+				act("blast", o.x + (o.bx - o.x) * j / n, o.y + (o.by - o.y) * j / n, {"r": o.r * 1.5, "col": o.col, "delay": j * .03})
+		elif o.kind == "spit":
+			# A spat teeth lands in a puff of dust as wide as the spot it hurts.
+			act("spit_land", o.x, o.y, {"r": o.r})
+		else:
+			act("blast", o.x, o.y, {"r": o.r, "col": o.col})
+		if o.friends:
+			for e in foes:
+				if e.h > 0 and e.type != 4 and not e.mini and span(e, o) <= o.r + e.r * .5:
+					harm(e, 1, o)
+		if o.kind == "spit" and foes.filter(func(e: Foe) -> bool: return e.h > 0).size() + portals.size() < crowd_cap():
+			enemy(1, o.x, o.y, 1.1, false, true)
+			foes[-1].enter = .22
+	if boom:
+		shake = maxf(shake, 5)
+		sample("thud3", .18, .85)
+	traps = traps.filter(func(o: Trap) -> bool: return o.t > 0)
+	for o in tracks:
+		o.t -= dt
+		o.arm -= dt
+		if o.t <= 0 or o.arm > 0 or moving or phase > 0 or inv > 0 or hp <= 0:
+			continue
+		var at := _nearest(p, o.x, o.y, o.bx, o.by)
+		if span(p, at) <= o.w:
+			hurt(moving, o.why, at)
+	tracks = tracks.filter(func(o: Track) -> bool: return o.t > 0)
+
+
+## Every third move the king turns his shield to the front and charges along a lane to the wall. Angry, he goes
+## every other move and runs it twice. From wave 25 the wall he hits sends a ring out along the ground.
+func _king_charge(e: Foe, dt: float, moving: bool) -> bool:
+	if e.rush:
+		if moving:
+			return true
+		var u := e.rush
+		var d := minf(u.left, dt * KING_RUSH)
+		var x := e.x + u.dx * d
+		var y := e.y + u.dy * d
+		e.x = x
+		e.y = y
+		keep(e, 53)
+		u.left = u.left - d if hypot(e.x - x, e.y - y) < 1 else 0.0
+		if floorf((u.left + d) / 26) != floorf(u.left / 26):
+			act("dust", e.x - u.dx * e.r * .7, e.y - u.dy * e.r * .7)
+		if span(e, p) < e.r + 13:
+			hurt(moving, "태엽 왕의 돌진", e)
+		if u.left > 0:
+			return true
+		e.rush = null
+		e.struck = time - .2
+		shake = maxf(shake, 7)
+		sample("thud3", .22, .75)
+		if room >= KING_RING_FROM:
+			var q := Timed.new(e.x, e.y)
+			q.why = "태엽 왕의 충격파"
+			quakes.append(q)
+		if e.legs > 0:
+			e.legs -= 1
+			e.t = .75
+		else:
+			e.plan = "volley"
+			e.t = e.cd
+		return true
+	if e.plan != "charge" or e.slam:
+		return false
+	if not e.aim:
+		if e.t > .9:
+			return false
+		e.aim = Aim.new(p.x, p.y)
+		cast_sound(e)
+		# A pillar in the way would end the charge at once, so he leans to a clearer line nearby.
+		var a := atan2(p.y - e.y, p.x - e.x)
+		var best := a
+		var score := -INF
+		var far := 0.0
+		for turn in [0.0, .3, -.3, .6, -.6, .9, -.9, 1.2, -1.2]:
+			var reach := _charge_reach(e, a + turn)
+			if reach - 150 * absf(turn) > score:
+				score = reach - 150 * absf(turn)
+				best = a + turn
+				far = reach
+		# Hemmed in, he throws a volley instead.
+		if far < 90:
+			e.aim = null
+			e.plan = "volley"
+			return false
+		a = best
+		e.aim.dx = cos(a)
+		e.aim.dy = sin(a)
+		e.aim.left = far
+		e.aim.x = e.x + e.aim.dx * far
+		e.aim.y = e.y + e.aim.dy * far
+		e.turn = a
+		e.turning = true
+		e.turn_wait = 0
+	if not moving:
+		_swing_guard(e, dt)
+	if e.t > 0:
+		return true
+	e.rush = e.aim
+	e.aim = null
+	e.angle = atan2(e.rush.dy, e.rush.dx)
+	e.turning = false
+	_release(e, true)
+	sample("metal_01", .14, .6)
+	return true
+
+
+## How far the king's body can charge along a before a wall or pillar stops it, by the rule that ends the run.
+func _charge_reach(e: Foe, a: float) -> float:
+	var q := Pt.new(e.x, e.y)
+	var went := 0.0
+	while went < 420:
+		var x := q.x + cos(a) * 8
+		var y := q.y + sin(a) * 8
+		q.x = x
+		q.y = y
+		keep(q, 53)
+		if hypot(q.x - x, q.y - y) >= 1:
+			break
+		went += 8
+	return went
+
+
+## The king's next move after a volley.
+func _king_next(e: Foe) -> void:
+	e.turns += 1
+	if room < 15:
+		e.plan = KING_PLANS[e.turns % KING_PLANS.size()] if e.rage else "volley"
+		e.legs = 0
+		return
+	e.plan = ["volley", "charge"][e.turns % 2] if e.rage else KING_PLANS[e.turns % KING_PLANS.size()]
+	e.legs = 1 if e.rage else 0
+
+
+## The tin can's lid flies out, then turns and heads home to the can. It is gone once it gets there.
+func _steer_lid(o: Shot, dt: float) -> void:
+	if not o.home:
+		o.back -= LID_SPEED * dt
+		if o.back <= 0:
+			o.home = true
+		return
+	if not o.owner or o.owner.h <= 0:
+		o.dead = true
+		return
+	var d := span(o, o.owner)
+	if d < o.owner.r:
+		o.dead = true
+		return
+	o.vx = (o.owner.x - o.x) / d * LID_SPEED * 1.15
+	o.vy = (o.owner.y - o.y) / d * LID_SPEED * 1.15
 
 
 func _field_step(dt: float, moving: bool) -> void:
@@ -1636,8 +2047,9 @@ func _field_step(dt: float, moving: bool) -> void:
 		q.t += QUAKE_SPEED * dt
 		var d := span(q, p)
 		if d > was - QUAKE_BAND and d < q.t + QUAKE_BAND and d <= QUAKE_REACH + QUAKE_BAND:
-			hurt(moving, "북치는 원숭이의 충격파", q)
+			hurt(moving, q.why if q.why else "북치는 원숭이의 충격파", q)
 	quakes = quakes.filter(func(q: Timed) -> bool: return q.t < QUAKE_REACH)
+	_step_traps(dt, moving)
 
 
 # Walls that rise mid-fight, fire, and the twin dash
@@ -1686,6 +2098,8 @@ func _step_barrier(dt: float) -> void:
 			clear_barrier()
 			return
 		rocks.append_array(barrier.parts)
+		# Nothing left on the floor ends up inside the new wall.
+		keep_all()
 		barrier.up = true
 		barrier.t = 3
 		sample("thud3", .21, .65)
@@ -1858,7 +2272,7 @@ func update(dt: float) -> void:
 			foes = []
 			drag = null
 			rest_now()
-	if not dash and gems.any(func(g: Gem) -> bool: return time - g.at >= g.span and span(g, p) <= width() + 11):
+	if not dash and gems.any(func(g: Gem) -> bool: return time - g.at >= g.span and span(g, p) <= width() + GEM_REACH):
 		collect()
 	if chest_due and not dash and not drag and mode == "rest":
 		open_chest()
@@ -1997,7 +2411,7 @@ func _land() -> void:
 		life_sweeps += 1
 		feats_check()
 		pay(CROWN_SWEEP * dash.crowned)
-		note("왕관 %d개 쓸어 담기  +%d G" % [dash.crowned, CROWN_SWEEP * dash.crowned], GOLD, "", 1.4)
+		note("왕관 %d개 쓸어 담기  +%d 코인" % [dash.crowned, CROWN_SWEEP * dash.crowned], GOLD, "", 1.4)
 		chime([784, 988, 1175, 1568], .05, .04)
 		buzz(40)
 	var n := dash.contacts
@@ -2058,6 +2472,8 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 	if e.type != 2 and not e.guard:
 		_special_step(e, dt, moving)
 		return
+	if e.guard and _king_charge(e, dt, moving):
+		return
 	var a := atan2(p.y - e.y, p.x - e.x)
 	if not moving and e.t > .58 and not e.guard:
 		e.angle = a
@@ -2077,6 +2493,8 @@ func _step_foe(e: Foe, dt: float, moving: bool) -> void:
 		e.fan = a
 		e.fan_set = true
 	e.t = e.cd * .72 if e.type == 4 and e.h <= e.full / 2.0 else e.cd
+	if e.guard:
+		_king_next(e)
 	_release(e)
 	beep(260, 145, .16, .017)
 
@@ -2096,6 +2514,10 @@ func _step_shots(dt: float, moving: bool) -> void:
 			var a := atan2(o.target.y - o.y, o.target.x - o.x)
 			o.vx = .65 * o.vx + 174 * cos(a)
 			o.vy = .65 * o.vy + 174 * sin(a)
+		elif not o.own and (o.back > 0 or o.home):
+			_steer_lid(o, dt)
+			if o.dead:
+				continue
 		o.x += o.vx * dt
 		o.y += o.vy * dt
 		if o.own:
@@ -2119,12 +2541,12 @@ func _step_shots(dt: float, moving: bool) -> void:
 				add_score(10)
 		elif phase <= 0 and inv <= 0:
 			o.dead = true
-			hurt(moving, foe_name(o.owner) + "의 탄환", o.owner if o.owner.h > 0 else o, false, atan2(o.vy, o.vx))
+			hurt(moving, foe_name(o.owner) + ("의 뚜껑" if o.owner.type == 14 else "의 탄환"), o.owner if o.owner.h > 0 else o, false, atan2(o.vy, o.vx))
 			if not hp:
 				return
 	shots = shots.filter(func(o: Shot) -> bool:
 		return not o.dead and o.x > 18 and o.x < 402 and o.y > 106 and o.y < 694 \
-			and edges.all(func(w: Edge) -> bool: return inset(o, w) >= -14) \
+			and edges.all(func(w: Edge) -> bool: return inset(o, w) >= -4) \
 			and not rocks.any(func(r: Rock) -> bool: return rock_gap(o, r) < -10))
 
 
@@ -2212,6 +2634,7 @@ func touch_up(id: int, at: Pt) -> void:
 	if copy.size():
 		ghost = Clone.new(p.x, p.y)
 		ghost.seg = copy[0]
+	if first: online.log_event("tutorial_done")
 	first = false
 	shove = {}
 	charges -= 1

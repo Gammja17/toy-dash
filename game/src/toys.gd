@@ -17,10 +17,11 @@ const TOY_FOOT := .21
 const FOOT_LINE := .32
 
 ## Enemies that are toys already. The others still use their stand-in picture.
-const MOBS := {"sword": "teeth", "archer": "card", "heavy": "monkey", "boss_mage": "toybox", "lancer": "train", "guard": "crab", "bomber": "frog",
-	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king", "king_card": "card_king"}
+const MOBS := {"sword": "teeth", "archer": "card", "heavy": "monkey", "boss_mage": "box_giant", "lancer": "train", "guard": "crab", "bomber": "frog",
+	"alchemist": "croc", "crossbow": "jack", "priest": "musicbox", "powder": "balloon", "twin": "yoyo", "spike": "top", "boss_guard": "king_giant", "king_card": "card_king",
+	"lancer_big": "train_giant", "tincan": "tincan"}
 ## Tall bosses are shot in a wider cell with their feet lower. [cell size against the others, foot below the middle]
-const TALL := {"card_king": [1.3, .3]}
+const TALL := {"card_king": [1.3, .3], "king_giant": [1.3, .3], "box_giant": [1.3, .3], "train_giant": [1.3, .3]}
 ## Cells of an enemy sheet, 8 across: 12 idle, 8 warning, 12 attacking, 12 falling over, 8 walking.
 const WARN := 12
 const STRIKE := 20
@@ -34,15 +35,16 @@ const MOB_FOOT := .25
 ## The king's shield is drawn from 32 sides. Cell 0 faces right, then clockwise.
 const SHIELD_TURNS := 32
 
-## Block colours of each arena: two alternating blocks and the corner post.
-const RAILS := [
-	["#ffe6ae", "#edbe86", "#e9825b"], ["#f3dca6", "#d98a5e", "#5fa39a"], ["#fff7e8", "#f3b8c4", "#8e7cc3"],
-	["#fff7e8", "#5e93be", "#f87371"], ["#ffe6ae", "#e39a56", "#5e9a78"], ["#e2def7", "#7f8fe0", "#ffbc29"]]
 ## The camera looks down at 35 degrees: depth shrinks by the sine, height by the cosine. 30 pixels to a unit.
 const DEPTH := .5736
 const RISE := .8192
 const RAIL_WIDE := 10.8
-const RAIL_TALL := 15.0
+## Themed rails, one sheet per arena from tools/pack_props.cjs: rows of light blocks, mid blocks and corner posts,
+## each shot from 16 sides. Cell 0 runs to the right, then clockwise on the ground. [cell width, height, floor x, floor y]
+const RAIL_SHEETS := ["forest", "desert", "sky", "sea", "autumn", "night"]
+const RAIL_CELL := [47.0, 34.0, 23.5, 22.5]
+const RAIL_TURNS := 16
+const RAIL_PIECE := 43.0
 
 ## The cartoon light, see shaders/toon.gdshader. Toys get a line, the arena does not, so toys stand out.
 const TOON_FILE := "res://art/toon.json"
@@ -54,6 +56,7 @@ var toy_sheets := {}
 var toy_faces := {}
 var mob_sheets := {}
 var rails := {}
+var rail_sheets := {}
 var was_dashing := false
 var fly_from := -9.0
 var back_from := -9.0
@@ -78,10 +81,24 @@ func apply_toon() -> void:
 func _tune(file: String) -> void:
 	var look: ShaderMaterial = toons[file]
 	# The toy icons get the same cartoon light and line as the toys.
-	var kind: String = "toy" if file.get_file().get_slice("_", 0) in TOYS + MOBS.values() or file.begins_with("ui/") else "map"
+	# Props (obstacles, doors, items, rails) are toys on the floor too, so they get the toys' light and line.
+	var kind: String = "toy" if file.get_file().get_slice("_", 0) in TOYS + MOBS.values() or file.begins_with("ui/") or file.begins_with("props/") else "map"
 	for key: String in looks[kind]:
 		var value: Variant = looks[kind][key]
 		look.set_shader_parameter(key, Color.html(value) if value is String else value)
+	# An enemy sheet is shown at a different size per texel than a hero, so its line is scaled to look as thick on screen.
+	if file.begins_with("foes/"):
+		look.set_shader_parameter("line", looks.toy.line * _mob_line(file.get_file()))
+	# Prop sheets hold two texels per game pixel.
+	if file.begins_with("props/"):
+		look.set_shader_parameter("line", hero_line() * 2)
+	# A rail is drawn twice: its ink silhouette, then the blocks with no line (see _rail_art).
+	if file.begins_with("props/rail_"):
+		var ink := file.ends_with("#ink")
+		look.set_shader_parameter("silhouette", 1.0 if ink else 0.0)
+		if not ink:
+			look.set_shader_parameter("line", 0.0)
+			look.set_shader_parameter("inner", 0.0)
 	# The big menu cells are shown larger, so their line is thinner in the sheet and the border gets smoothed.
 	if file.ends_with("_menu"):
 		look.set_shader_parameter("line", looks.toy.line * .6)
@@ -89,9 +106,19 @@ func _tune(file: String) -> void:
 		look.set_shader_parameter("ease", 1.0)
 
 
-## What the shadow side of the block wall is multiplied by, the same as in the arena picture.
-func wall_shade() -> Color:
-	return Color.WHITE.lerp(Color.html(looks.map.shade), looks.map.deep)
+## How wide a starting hero's line is on screen, in game pixels.
+func hero_line() -> float:
+	return looks.toy.line * 77.0 * TOY_SCALE / 384.0
+
+
+## How much thinner, in sheet texels, an enemy's line must be to match a hero's on screen.
+## A hero of the starting size shows 77 * TOY_SCALE pixels over a 384 texel cell; an enemy shows its body radius * MOB_SCALE.
+func _mob_line(id: String) -> float:
+	var big: bool = TALL.has(id) or id.begins_with("king_giant")
+	var r: float = 32.0 if big else 19.0
+	var tall: float = TALL.get(id, [1.0])[0]
+	var cell: float = mob_sheet(id).get_width() / 8.0
+	return (77.0 * TOY_SCALE / 384.0) / (r * MOB_SCALE * tall / cell)
 
 
 ## Turns the cartoon light on for one picture. Its light lies beside it, as name_light.webp.
@@ -99,7 +126,7 @@ func toon(file: String) -> void:
 	if not toons.has(file):
 		var out := ShaderMaterial.new()
 		out.shader = load("res://shaders/toon.gdshader")
-		out.set_shader_parameter("guide", load("res://art/%s_light.webp" % file))
+		out.set_shader_parameter("guide", load("res://art/%s_light.webp" % file.get_slice("#", 0)))
 		toons[file] = out
 		_tune(file)
 	pen.shader(toons[file].get_rid())
@@ -149,7 +176,7 @@ func mob_sheet(id: String) -> Texture2D:
 
 ## The bosses are large and rare, so they leave the memory after their fight.
 func drop_king() -> void:
-	for id in ["king", "king_shield", "toybox", "card_king"]:
+	for id in ["king_giant", "king_giant_shield", "box_giant", "card_king", "train_giant"]:
 		mob_sheets.erase(id)
 		toons.erase("foes/" + id)
 
@@ -262,20 +289,11 @@ static func _hull(a: PackedVector2Array, b: PackedVector2Array) -> PackedVector2
 	return hull
 
 
-func _solid(out: Pen.Stamp, at: Vector2, along: Vector2, half: float, wide: float, round_by: float, tall: float, color: Color) -> void:
-	var foot := _ring(at, along, half, wide, round_by, 0, 0)
-	var brow := _ring(at, along, half, wide, round_by, 0, tall - 3)
-	var top := _ring(at, along, half, wide, round_by, 1.1, tall - .9)
-	var flat := _ring(at, along, half, wide, round_by, 2.8, tall)
-	out.add(_hull(foot, brow), color * wall_shade())
-	out.add(_hull(brow, top), color * wall_shade().lerp(Color.WHITE, .35))
-	out.add(top, color.lightened(.22))
-	out.add(flat, color)
-
-
-func _rail(tones: Array) -> Array:
+## Blocks and corner posts of the rail, far ones first, with one soft shadow under each side.
+## A part: [middle on the ground, half length, row, facing]. Rows 0 and 1 are the two block tones, row 2 the corner post.
+## A block faces along its side, a post halfway between its two sides.
+func _rail_layout() -> Array:
 	var shade := Pen.Stamp.new()
-	var body := Pen.Stamp.new()
 	var parts := []
 	var n := 0
 	for i in edges.size():
@@ -294,30 +312,62 @@ func _rail(tones: Array) -> Array:
 			cast.append(q + Vector2(7, 3.5))
 		shade.add(_hull(foot, cast), Color(.2, .12, .34, .42))
 		for j in count:
-			parts.append([a + d * ((j + .5) / count) + out * RAIL_WIDE / 2, along, d.length() / count / 2 - .6, RAIL_WIDE / 2, 3.0, RAIL_TALL, tones[n % 2]])
+			parts.append([a + d * ((j + .5) / count) + out * RAIL_WIDE / 2, d.length() / count / 2, n % 2, along])
 			n += 1
 		var before := edges[i - 1]
 		var last := Vector2(before.u - before.x, (before.v - before.y) / DEPTH).normalized()
 		var corner := (out + Vector2(last.y, -last.x)).normalized()
-		parts.append([a + corner * RAIL_WIDE * .62, Vector2.RIGHT, 10.2, 10.2, 10.2, 22.0, tones[2]])
+		var face := along + last
+		parts.append([a + corner * RAIL_WIDE * .62, 10.0, 2, face.normalized() if face.length() > .01 else along])
 	parts.sort_custom(func(p1: Array, p2: Array) -> bool: return p1[0].y < p2[0].y)
-	for o in parts:
-		_solid(body, Vector2(o[0].x, o[0].y * DEPTH), o[1], o[2], o[3], o[4], o[5], o[6])
-	return [shade, body]
+	return [shade, parts]
+
+
+## The themed rail of an arena, drawn from its sheet. Each part uses the nearest of the 16 sides it was shot from,
+## and a block stretches along its own side when the side does not hold a whole number of them.
+func _rail_art(id: int, parts: Array) -> void:
+	var name: String = RAIL_SHEETS[id]
+	if not rail_sheets.has(name):
+		rail_sheets[name] = load("res://art/props/rail_%s.webp" % name)
+	var sheet: Texture2D = rail_sheets[name]
+	# Two passes: first the whole rail in ink and a little wider, then the blocks without a line on top,
+	# so only the outer edge of the rail as a whole keeps a line and the seams between blocks stay clean.
+	for look_id in ["props/rail_%s#ink" % name, "props/rail_" + name]:
+		toon(look_id)
+		_rail_parts(sheet, parts)
+	pen.shader(RID())
+
+
+func _rail_parts(sheet: Texture2D, parts: Array) -> void:
+	var w: float = RAIL_CELL[0]
+	var h: float = RAIL_CELL[1]
+	for o: Array in parts:
+		var face: Vector2 = o[3]
+		var turn := posmod(roundi(face.angle() / TAU * RAIL_TURNS), RAIL_TURNS)
+		var row: int = o[2]
+		pen.save()
+		pen.translate(o[0].x, o[0].y * DEPTH)
+		if row < 2:
+			var run := face.angle()
+			pen.scale(1, DEPTH)
+			pen.rotate(run)
+			pen.scale(o[1] * 2 / RAIL_PIECE, 1)
+			pen.rotate(-run)
+			pen.scale(1, 1 / DEPTH)
+		pen.part(sheet, Rect2(turn * w * 2, row * h * 2, w * 2, h * 2), -RAIL_CELL[2], -RAIL_CELL[3], w, h)
+		pen.restore()
 
 
 func draw_rail() -> void:
-	var set_now: Array = []
 	if morph.is_empty():
 		if not rails.has(field):
-			rails[field] = _rail(RAILS[field].map(func(c: String) -> Color: return Color.html(c)))
-		set_now = rails[field]
-		for o: Pen.Stamp in set_now:
-			pen.stamp(o)
+			rails[field] = _rail_layout()
+		var plan: Array = rails[field]
+		pen.stamp(plan[0])
+		_rail_art(field, plan[1])
 		return
+	# While the arena bends, the parts follow the moving sides and the old rail gives way to the new one halfway.
 	var k := morph_ease()
-	var tones := []
-	for i in 3:
-		tones.append(Color.html(RAILS[morph.from][i]).lerp(Color.html(RAILS[field][i]), k))
-	for o: Pen.Stamp in _rail(tones):
-		pen.mesh_once(o)
+	var bent := _rail_layout()
+	pen.mesh_once(bent[0])
+	_rail_art(morph.from if k < .5 else field, bent[1])
