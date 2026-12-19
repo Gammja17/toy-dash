@@ -389,6 +389,7 @@ func _warm_quiet() -> bool:
 func frame(dt: float) -> void:
 	ui_time += dt
 	step_sound(dt)
+	step_card_out()
 	if finale.size() and mode != "pause":
 		finale.t += dt
 		if finale.t >= FINALE_TIME:

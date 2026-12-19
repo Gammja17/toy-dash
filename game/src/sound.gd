@@ -4,7 +4,7 @@ extends "res://src/core.gd"
 
 const Notes := preload("res://src/notes.gd")
 const RATE := 32000
-const QUIET := ["pause", "lost", "pick", "dying", "revive"]
+const QUIET := ["pause", "lost", "dying", "revive"]
 const TUNE_LEVEL := .5
 const PANS := 7
 const ARRIVALS := [["wood_02", .13, .74], ["metal_01", .105, .85], ["lock_01", .095, 1.22], ["creature_slime_02", .095, 1.36], ["cloth1", .12, 1.72],
@@ -299,8 +299,9 @@ func soundtrack() -> void:
 		last_music = mode
 	if not music or mode in QUIET:
 		return
-	# Aiming freezes the field, so the music steps back with it.
-	play_tune("main" if mode in ["home", "ready", "shop", "board"] else "boss" if boss else "battle", TUNE_LEVEL * .4 if drag else TUNE_LEVEL)
+	# Aiming freezes the field, so the music steps back with it. A pick screen keeps it going, a little lower.
+	play_tune("main" if mode in ["home", "ready", "shop", "board"] else "boss" if boss else "battle",
+		TUNE_LEVEL * (.4 if drag else .7 if mode == "pick" else 1.0))
 
 
 ## One cue per special arrival.

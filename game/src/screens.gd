@@ -2689,6 +2689,37 @@ func _pick(k: int, x: float, y: float) -> void:
 		reward = {}
 
 
+## An upgrade card is taken once the cards have left: the picked one glows, the others go back to the middle.
+const CARD_OUT := .42
+## Where the cards come out of and go back to: the middle of the card area.
+const CARD_HOME := Vector2(210, 420)
+var card_out: Dictionary = {}
+
+
+func _pick_card(k: int, i: int, x: float, y: float) -> void:
+	if card_out.size():
+		return
+	card_out = {"k": k, "i": i, "x": x, "y": y, "t": ui_time}
+	sample("item_gem_01", .09, 1.5, .1, "cardPick")
+
+
+## Called every frame. Takes the card when its exit is done, or drops it if the pick screen went away.
+func step_card_out() -> void:
+	if card_out.is_empty():
+		return
+	if mode != "pick" or not choices.has(card_out.k):
+		card_out = {}
+	elif ui_time - card_out.t >= CARD_OUT:
+		var o := card_out
+		card_out = {}
+		_pick(o.k, o.x, o.y)
+
+
+static func _back_out(u: float) -> float:
+	var c := 1.9
+	return 1 + (c + 1) * pow(u - 1, 3) + c * pow(u - 1, 2)
+
+
 ## Augment cards in the tarot look of 시안/아르카나_카드. art/ui/cards/frames.webp holds the empty frames at 2x,
 ## three across: green, blue, purple, orange, gold (the TIERS order), then berry for a new augment that pairs
 ## with one already held. icons.webp holds the icons 8 across at 192, cell = augment number (4 and 6 empty).
@@ -2785,7 +2816,9 @@ func _aug_card(k: int, x: float, y: float, held: bool) -> void:
 ## The battlefield stays on screen, frozen and dimmed, under three augment cards.
 func pick_ui() -> void:
 	var t := ui_time - reveal
-	pen.rect(0, 0, W, H, Color(6 / 255.0, 17 / 255.0, 20 / 255.0, .72 * clampf(t / .16, 0, 1)))
+	# The shade lifts as picked cards leave, so the field comes back smoothly.
+	var lift := 1 - clampf((ui_time - card_out.t) / CARD_OUT, 0, 1) if card_out.size() else 1.0
+	pen.rect(0, 0, W, H, Color(6 / 255.0, 17 / 255.0, 20 / 255.0, .72 * clampf(t / .16, 0, 1) * lift))
 	if choices.size() and BOONS.has(choices[0]):
 		_boon_ui(t)
 		return
@@ -2795,15 +2828,56 @@ func pick_ui() -> void:
 	if choices.size() and choices[0] >= RELIC:
 		_relic_ui(t)
 		return
+	# 0 while the cards are in, rising to 1 as they leave.
+	var out := clampf((ui_time - card_out.t) / CARD_OUT, 0, 1) if card_out.size() else 0.0
+	pen.save()
+	pen.alpha = 1 - out
 	pen.text("레벨 %d" % (rank - stock + 2), 210, 138, 17, GOLD)
 	pen.text("강화 선택", 210, 170, 30, WHITE)
+	pen.restore()
+	# A soft burst in the middle as the cards come out.
+	if t < .4:
+		pen.save()
+		pen.alpha = sin(PI * t / .4) * .8
+		pen.glow(CARD_HOME.x, CARD_HOME.y, 70 + 160 * t / .4, "#ffd35b88")
+		pen.restore()
 	for i in choices.size():
 		var k: int = choices[i]
 		var at := card_spot(i, choices.size())
-		var u := clampf((t - i * .055) / .24, 0, 1)
-		var held := down(at.x, at.y, CARD_W, CARD_H)
-		pen.alpha = u
-		pen.translate(0, pow(1 - u, 3) * 26)
+		var mid := at + Vector2(CARD_W, CARD_H) / 2
+		# Out of the middle one after another, a little past the spot and back.
+		var u := clampf((t - .04 - i * .07) / .34, 0, 1)
+		if u <= 0:
+			continue
+		var e := _back_out(u)
+		var spin := (1 - e) * (i - (choices.size() - 1) / 2.0) * .45
+		var size := lerpf(.25, 1, e)
+		var alpha := clampf(u * 4, 0, 1)
+		var picked: bool = card_out.size() > 0 and card_out.i == i
+		if card_out.size():
+			if picked:
+				# The picked card swells a little, glows and fades into the hero's upgrade.
+				size *= 1 + .07 * sin(PI * minf(1, out * 1.6))
+				alpha *= 1 - smoothstep(.65, 1, out)
+				pen.save()
+				pen.alpha = (1 - out) * .9
+				pen.glow(mid.x, mid.y, 150 + 60 * out, "#ffe07acc")
+				pen.restore()
+			else:
+				# The others fold back into the middle.
+				var b := out * out
+				mid = mid.lerp(CARD_HOME, b)
+				size *= lerpf(1, .25, b)
+				spin += b * (i - (choices.size() - 1) / 2.0) * .45
+				alpha *= 1 - b
+		mid = CARD_HOME.lerp(mid, e) if not card_out.size() or picked else mid
+		var held := card_out.is_empty() and down(at.x, at.y, CARD_W, CARD_H)
+		pen.save()
+		pen.alpha = alpha
+		pen.translate(mid.x, mid.y)
+		pen.rotate(spin)
+		pen.scale(size, size)
+		pen.translate(-at.x - CARD_W / 2, -at.y - CARD_H / 2)
 		if k >= EVO:
 			if card_frames == null:
 				card_frames = load("res://art/ui/cards/frames.webp")
@@ -2811,9 +2885,15 @@ func pick_ui() -> void:
 			_evo_card(k - EVO, at.x, at.y, held)
 		else:
 			_aug_card(k, at.x, at.y, held)
+		if picked:
+			# A light sweep over the face of the card.
+			pen.alpha = alpha * .45 * sin(PI * minf(1, out * 1.4))
+			pen.box(at.x, at.y, CARD_W, CARD_H, 14, "#fff6d8")
 		pen.restore()
-		if u > .7:
-			button(at.x, at.y, CARD_W, CARD_H, _pick.bind(k, at.x + 86, at.y + 68), "card", i)
+		if u > .7 and card_out.is_empty():
+			button(at.x, at.y, CARD_W, CARD_H, _pick_card.bind(k, i, at.x + 86, at.y + 68), "card", i)
+	if card_out.size():
+		return
 	if stock > 1:
 		pen.text("선택 후 %d번 더 강화해요" % (stock - 1), 210, 688, 15, CREAM)
 	if can_reroll() and t > .3:
