@@ -365,7 +365,7 @@ func _ready() -> void:
 	expect("the gold chest pays", g.mode == "rest" and g.bank >= cash2 + 30)
 	g.hp = g.cap
 	g.open_reward(g.CHEST_HEART)
-	expect("the heart chest grows a full bar", g.cap == 6 and g.hp == 6)
+	expect("the heart chest grows a full bar", g.cap == 4 and g.hp == 4)
 	var stock0: int = g.stock
 	g.open_reward(g.CHEST_LEVEL)
 	expect("the level chest gives one more augment", g.stock == stock0 + 1)
@@ -493,7 +493,7 @@ func _ready() -> void:
 	expect("boss banners name the boss", g.boss_intro(5)[0] == "태엽 왕" and g.boss_intro(10)[0] == "장난감 상자" and g.boss_intro(13)[0] == "큰 꼬마 기차" and g.boss_intro(8)[1] != "")
 	g.hero = 5
 	g.start({})
-	expect("the elephant starts with six hearts", g.cap == 6 and g.hp == 6)
+	expect("the elephant starts with four hearts", g.cap == 4 and g.hp == 4)
 	g.hero = 7
 	g.start({})
 	var coins: int = g.bank
@@ -708,7 +708,7 @@ func _workshop() -> void:
 	expect("an old save has no talents", g.talents == [0, 0, 0, 0, 0, 0] and g.bank == 200)
 	g.begin_run()
 	var base_delay: float = g.delay()
-	expect("no talents leave the run as it was", g.cap == 5 and g.hp == 5 and g.rerolls == 1 and g.gem_reach() == 22.0 and is_equal_approx(base_delay, 1.45))
+	expect("no talents leave the run as it was", g.cap == 3 and g.hp == 3 and g.rerolls == 1 and g.gem_reach() == 22.0 and is_equal_approx(base_delay, 1.45))
 	g.go_home()
 	g.bank = 200
 	g.ui_time = 10.0
@@ -738,7 +738,7 @@ func _workshop() -> void:
 	expect("broken talent values read safely", g.talents == [2, 4, 0, 0, 0, 0])
 	g.talents = [2, 5, 5, 5, 2, 3]
 	g.begin_run()
-	expect("talents apply at the start", g.cap == 7 and g.hp == 7 and g.rerolls == 3 and is_equal_approx(g.delay(), 1.45 * .85) and is_equal_approx(g.gem_reach(), 32.5))
+	expect("talents apply at the start", g.cap == 5 and g.hp == 5 and g.rerolls == 3 and is_equal_approx(g.delay(), 1.45 * .85) and is_equal_approx(g.gem_reach(), 32.5))
 	var was: int = g.bank
 	g.pay(10)
 	expect("coins come in 20% faster", g.bank - was == 12)
@@ -906,6 +906,7 @@ func _variety() -> void:
 	var bit: Core.Track = g.tracks[0]
 	g.p = Core.Pt.new((bit.x + bit.bx) / 2, (bit.y + bit.by) / 2)
 	g.inv = 0
+	g.hp = g.cap
 	hp0 = g.hp
 	g._step_traps(.016, false)
 	var hurt_on: bool = g.hp == hp0 - 1
@@ -1201,7 +1202,7 @@ func _balance() -> void:
 	drop(g)
 	g = fresh()
 	g.start({"aug": 18})
-	expect("greed held from the start costs its heart too", g.cap == 4 and g.hp == 4)
+	expect("greed held from the start costs its heart too", g.cap == 2 and g.hp == 2)
 	drop(g)
 
 
@@ -1418,13 +1419,13 @@ func _flow() -> void:
 	expect("a heart can be bought for one run", g.gear_picks.has("heart") and g._gear_total() == g.GEAR_PRICE.heart)
 	var plays0: int = g.plays
 	g.begin_run()
-	expect("it adds a heart to this run only", g.mode == "play" and g.cap == 6 and g.hp == 6 and g.bank == 100 - g.GEAR_PRICE.heart)
+	expect("it adds a heart to this run only", g.mode == "play" and g.cap == 4 and g.hp == 4 and g.bank == 100 - g.GEAR_PRICE.heart)
 	expect("a run counts as a play", g.plays == plays0 + 1)
 	g.give_up()
 	g.go_home()
 	g.go_ready()
 	g.begin_run()
-	expect("the next run is back to five hearts", g.cap == 5)
+	expect("the next run is back to three hearts", g.cap == 3)
 	drop(g)
 	g = fresh()
 	expect("plays survive a restart", g.plays == plays0 + 2)
@@ -1650,7 +1651,7 @@ func _heroes() -> void:
 		g._step_foe(king, .016, false)
 	expect("a boss is not thrown by the stomp", absf(king.x - kx) < 30)
 	drop(g)
-	# Elephant: six hearts, and a lost heart sends a shockwave that hurts close foes and wipes close enemy shots.
+	# Elephant: four hearts, and a lost heart sends a shockwave that hurts close foes and wipes close enemy shots.
 	g = _hero_at(5)
 	near = _foe(g, 270, 600, 4)
 	far = _foe(g, 210, 300, 4)
@@ -1659,7 +1660,7 @@ func _heroes() -> void:
 	g.inv = 0
 	g.hurt(false, "x", near)
 	g._hero_step(.016)
-	expect("the elephant's shockwave deals %d to a close foe and none to a far one" % g.TRUNK_HIT, g.hp == 5 and near.h == 4 - g.TRUNK_HIT and far.h == 4)
+	expect("the elephant's shockwave deals %d to a close foe and none to a far one" % g.TRUNK_HIT, g.hp == g.cap - 1 and near.h == 4 - g.TRUNK_HIT and far.h == 4)
 	expect("and wipes the enemy shots in reach only", not g.shots.has(shot) and g.shots.has(away))
 	expect("it goes off once per lost heart", g.trunk == null)
 	drop(g)
@@ -1965,6 +1966,9 @@ func _builds() -> void:
 	expect("a high roll keeps cards normal", g.rares.is_empty())
 	g.levels.fill(0)
 	g.run_kit = {}
+	# Room for both hearts above the floor of two.
+	g.cap = 5
+	g.hp = 5
 	var cap0: int = g.cap
 	g.choices = [18]
 	g.rares = [18]

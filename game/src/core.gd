@@ -58,7 +58,7 @@ const CAST := [
 	["비행기", "plane", 0, "한 발로 4번 맞히면 돌진이 다시 차올라요", 0],
 	["블록 골렘", "robot", 0, "첫 타격 번개가 곁의 적 3명에게 1 피해", 3],
 	["공룡", "dino", 0, "적을 맞히고 착지하면 쿵! 곁의 적 1 피해, 밀쳐요", 4],
-	["코끼리", "elephant", 60, "하트 6칸, 맞으면 충격파로 곁의 적 1 피해", 5],
+	["코끼리", "elephant", 60, "하트 4칸, 맞으면 충격파로 곁의 적 1 피해", 5],
 	["병정", "soldier", 0, "적을 못 맞힌 돌진이 끝나면 유도탄 1발", 6],
 	["덤프트럭", "truck", 100, "착지하면 탄환 3발 막는 블록, 코인 +25%", 7]]
 ## The bear drops a heart every this many kills. It was 20, which kept the bear alive through almost any run.
@@ -1072,14 +1072,15 @@ static func partner(n: int) -> int:
 	return PARTNERS[(n - 13) / 5 % PARTNERS.size()] if n >= 13 and n % 5 == 3 else 0
 
 
+## The first boss keeps its old life. Past it the life climbs steeply: about twice the old by wave 15, where a
+## built-up hero used to sweep it in a dash or two. 14, 24, 40, 60 and 100 on waves 5, 10, 15, 20 and 30.
 func boss_life() -> int:
-	@warning_ignore("integer_division")
-	return 10 + room / 5 * 4 + maxi(0, room - 15) * 2
+	return 14 + maxi(0, room - 5) * 2 + maxi(0, room - 12) * 2
 
 
+## A mini boss grows with every wave after the first ones: 6 on wave 3, 9 on wave 8, 14 on 13 and 24 on 23.
 func big_life() -> int:
-	@warning_ignore("integer_division")
-	return 6 + room / 5 + maxi(0, (room - 15) / 3)
+	return 6 + maxi(0, room - 5)
 
 
 ## Walking speed from wave 9 on, up to half again.
@@ -1087,9 +1088,9 @@ func pace() -> float:
 	return (1 + minf(.5, maxi(0, room - 8) * .02)) * (TWIST_PACE if twisted("gold") else 1.0)
 
 
-## Time between attacks for the toy kinds, down to 60% late on.
+## Time between attacks for the toy kinds, down to 55% by wave 30, so a built-up hero still has to move late on.
 func fury() -> float:
-	return maxf(.6, 1 - maxi(0, room - 8) * .015)
+	return maxf(.55, 1 - maxi(0, room - 8) * .02)
 
 
 ## One crowned elite in this many enemies: 8 until wave 13, then more often, down to 4.
@@ -1101,7 +1102,7 @@ func elite_every() -> int:
 ## How many enemies may stand on the field at once.
 func crowd_cap() -> int:
 	@warning_ignore("integer_division")
-	return 8 + clampi((room - 10) / 5, 0, 4)
+	return 8 + clampi((room - 8) / 4, 0, 6)
 
 
 ## A danger line on the first wave of each new band.

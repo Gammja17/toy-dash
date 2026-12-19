@@ -172,7 +172,7 @@ func _one(hero: int, lv: int, s: int, top: int, opt: Dictionary) -> Dictionary:
 				e.volley = null
 				e.t = maxf(e.t, 1.6)
 	var row := {"hero": hero, "lv": lv, "seed": s, "opt": opt, "wave": g.room, "first": first if first else g.room,
-		"clear": first == 0, "deaths": deaths, "causes": causes, "hurts": hurts.size(), "coins": first_coins if first else g.earned,
+		"clear": first == 0, "deaths": deaths, "causes": causes, "hurts": hurts.size(), "hurt_waves": hurts, "coins": first_coins if first else g.earned,
 		"coins_all": g.earned, "kills1": first_kills if first else g.kills, "kills": g.kills, "secs": snappedf(g.time, .1),
 		"wave_at": wave_at, "rank_at": rank_at, "picks": picks, "offers": offers, "levels": g.levels, "evolved": g.evolved,
 		"relics": g.relics, "relic_picks": relic_picks, "slots": slots_seen, "rank": g.rank, "cap": g.cap,

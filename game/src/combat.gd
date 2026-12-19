@@ -48,7 +48,8 @@ func start(kit := {}) -> void:
 	tracks = []
 	items = []
 	hp_time = 0
-	cap = (6 if power() == 5 else 5) + talent("heart")
+	# Three hearts to start, so every hit counts. Workshop hearts and run picks add more.
+	cap = (4 if power() == 5 else 3) + talent("heart")
 	hp = cap
 	score = 0
 	room = 0
@@ -106,7 +107,7 @@ func start(kit := {}) -> void:
 				levels[k] = 1
 				perks.append(k)
 		if today.rule == "glass":
-			cap = 3
+			cap = 2
 			hp = cap
 		run_kit.mult = 1.5 if today.rule == "glass" else 1.3 if today.rule == "crowd" else 1.0
 		run_kit.dash = today.rule == "dash"
